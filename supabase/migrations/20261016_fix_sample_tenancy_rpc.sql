@@ -32,27 +32,37 @@ BEGIN
     RETURN jsonb_build_object('success', true, 'tenancy_id', v_tenancy_id, 'message', 'Active tenancy already exists');
   END IF;
 
-  -- 2. Find or create a demo Landlord profile
+  -- 2. Find an existing Landlord profile
   SELECT id INTO v_landlord_id 
   FROM public.profiles 
   WHERE role = 'landlord' 
   LIMIT 1;
 
+  -- 2b. If no landlord profile exists, pick any other user from auth.users or fallback to v_tenant_id
   IF v_landlord_id IS NULL THEN
-    v_landlord_id := '11111111-1111-4111-a111-111111111111';
-    INSERT INTO public.profiles (id, full_name, email, role, phone, created_at, updated_at)
-    VALUES (
-      v_landlord_id,
-      'Marcus Vance (Oakwood Properties)',
-      'marcus.vance@rentshield.com',
-      'landlord',
-      '+91 98201 55678',
-      NOW(),
-      NOW()
-    )
-    ON CONFLICT (id) DO UPDATE
-    SET role = 'landlord';
+    SELECT id INTO v_landlord_id 
+    FROM auth.users 
+    WHERE id <> v_tenant_id 
+    ORDER BY created_at ASC 
+    LIMIT 1;
   END IF;
+
+  IF v_landlord_id IS NULL THEN
+    v_landlord_id := v_tenant_id;
+  END IF;
+
+  -- 2c. Ensure the landlord record exists in profiles (safely without violating foreign keys)
+  INSERT INTO public.profiles (id, full_name, email, role, phone, created_at, updated_at)
+  VALUES (
+    v_landlord_id,
+    'Marcus Vance (Oakwood Properties)',
+    'marcus.vance@rentshield.com',
+    'landlord',
+    '+91 98201 55678',
+    NOW(),
+    NOW()
+  )
+  ON CONFLICT (id) DO NOTHING;
 
   -- 3. Find or create Property for this Landlord
   SELECT id INTO v_prop_id 
