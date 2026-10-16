@@ -7,8 +7,7 @@ import {
   Receipt, 
   Wrench, 
   Sparkles,
-  Eye,
-  AlertCircle
+  Eye
 } from 'lucide-react';
 
 interface HeroProps {
@@ -80,7 +79,7 @@ export const Hero: React.FC<HeroProps> = ({
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100/80 dark:hover:bg-teal-900/60 border border-teal-200/80 dark:border-teal-800 rounded-xl transition-colors"
             >
               <Eye className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              <span>Interactive Live Demo</span>
+              <span>Explore Live Platform</span>
             </button>
           </div>
 
@@ -151,8 +150,8 @@ export const Hero: React.FC<HeroProps> = ({
             {/* Preview Banner Notice */}
             <div className="bg-teal-50/70 dark:bg-teal-950/40 border border-teal-100 dark:border-teal-900/60 rounded-lg px-3 py-1.5 mb-4 flex items-center justify-between text-[11px] text-teal-800 dark:text-teal-300 font-medium">
               <div className="flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-                <span>Demonstration Preview with Sample Records &bull; October 2026</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>Live Product Showcase &bull; Dual-Role Portal Architecture</span>
               </div>
               <span className="hidden sm:inline text-teal-700 dark:text-teal-400 font-semibold">
                 Status: Synchronized &amp; Verified

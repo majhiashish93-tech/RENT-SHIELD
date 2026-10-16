@@ -42,8 +42,7 @@ import {
   recordLandlordPayment, 
   createUtilityBill, 
   updateMaintenanceTicketStatus, 
-  uploadLandlordDocument, 
-  seedDemoLandlordPortfolio 
+  uploadLandlordDocument
 } from '../../services/landlordService';
 import { formatINR, formatDateIN } from '../../services/tenantService';
 import { LandlordEmptyState } from './LandlordEmptyState';
@@ -296,20 +295,6 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
     }
   };
 
-  const handleSeedDemoPortfolio = async () => {
-    if (!user?.id) return;
-    setIsLoading(true);
-    const res = await seedDemoLandlordPortfolio(user.id);
-    if (res.error) {
-      showToast(`Error initializing portfolio: ${res.error}`);
-      setIsLoading(false);
-    } else {
-      setDashboardData(res.data);
-      setIsLoading(false);
-      showToast('Starter property and 2 units created in your Supabase database!');
-    }
-  };
-
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
@@ -465,7 +450,6 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
             userName={displayName}
             userEmail={displayEmail}
             onOpenCreateProperty={() => setCreatePropertyOpen(true)}
-            onSeedDemoPortfolio={handleSeedDemoPortfolio}
           />
         )}
 

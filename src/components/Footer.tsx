@@ -121,7 +121,7 @@ export const Footer: React.FC<FooterProps> = ({
                   onClick={(e) => scrollToSection(e, '#dashboard-preview')}
                   className="hover:text-teal-400 transition-colors text-teal-300 font-semibold"
                 >
-                  Live Interactive Demo &rarr;
+                  Interactive Dashboard Preview &rarr;
                 </a>
               </li>
             </ul>

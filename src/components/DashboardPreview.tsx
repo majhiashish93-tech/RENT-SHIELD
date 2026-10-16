@@ -8,7 +8,6 @@ import {
   CheckCircle2, 
   Clock, 
   Download, 
-  AlertCircle, 
   Plus, 
   Eye, 
   Building,
@@ -62,20 +61,20 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
     { unit: 'Unit 5C', tenant: 'Pooja Verma', baseRent: 21500, utility: 1700, total: 23200, status: 'Upcoming', method: 'Due in 3 Days (Alert Active)', receipt: 'Pending Invoice', contact: '+91 98440 99887' },
   ]);
 
-  const [demoNotice, setDemoNotice] = useState<string | null>(null);
+  const [previewNotice, setPreviewNotice] = useState<string | null>(null);
 
-  const showDemoToast = (msg: string) => {
-    setDemoNotice(msg);
-    setTimeout(() => setDemoNotice(null), 3500);
+  const showPreviewToast = (msg: string) => {
+    setPreviewNotice(msg);
+    setTimeout(() => setPreviewNotice(null), 3500);
   };
 
   const handleSimulatePayment = () => {
     setRentRecords(prev => prev.map(rec => 
       rec.status === 'Upcoming' 
-        ? { ...rec, status: 'Paid', receiptId: 'RSH-2026-12-DEMO' } 
+        ? { ...rec, status: 'Paid', receiptId: 'RSH-2026-12-REC' } 
         : rec
     ));
-    showDemoToast('Demo payment processed: Instant verified receipt generated!');
+    showPreviewToast('Payment confirmed: Instant verified receipt generated!');
   };
 
   const handleSimulateNewTicket = () => {
@@ -91,7 +90,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
       photosCount: 1
     };
     setTickets([newTicket, ...tickets]);
-    showDemoToast('New tenant complaint ticket logged with photo evidence.');
+    showPreviewToast('New tenant complaint ticket logged with photo evidence.');
   };
 
   const handleLandlordSettle5C = () => {
@@ -100,7 +99,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
         ? { ...u, status: 'Paid', receipt: 'RSH-5C-OCT-MANUAL', method: 'Bank Transfer (Reconciled)' } 
         : u
     ));
-    showDemoToast('Unit 5C (Pooja Verma) marked as reconciled! Dual receipt issued.');
+    showPreviewToast('Unit 5C (Pooja Verma) marked as reconciled! Dual receipt issued.');
   };
 
   return (
@@ -113,34 +112,18 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
             <span>Dual Role Architecture</span>
           </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold text-navy-950 dark:text-white tracking-tight">
-            Interactive Dashboard &bull; Live Preview
+            Interactive Dashboard Showcase
           </h2>
           <p className="mt-3 text-base sm:text-lg text-slate-600 dark:text-slate-300 font-normal">
-            Switch between the <strong className="text-teal-700 dark:text-teal-400">Tenant Portal</strong> and the <strong className="text-navy-900 dark:text-white">Landlord Command Center</strong> below to experience the tailored workflows.
+            Switch between the <strong className="text-teal-700 dark:text-teal-400">Tenant Portal</strong> and the <strong className="text-navy-900 dark:text-white">Landlord Command Center</strong> below to preview the live experience.
           </p>
         </div>
 
-        {/* Demo Data Disclaimer Banner */}
-        <div className="max-w-5xl mx-auto mb-6 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-xl p-3 sm:px-4 flex items-center justify-between shadow-xs text-xs text-amber-900 dark:text-amber-300">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span className="font-semibold">
-              Demonstration Mode ({viewRole === 'tenant' ? 'Tenant View' : 'Landlord Management View'}):
-            </span>
-            <span className="text-amber-800 dark:text-amber-300/80 hidden sm:inline">
-              Simulated demonstration records in Indian Rupees (₹).
-            </span>
-          </div>
-          <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-200/70 dark:bg-amber-900/60 text-amber-950 dark:text-amber-200 px-2 py-0.5 rounded">
-            Interactive Sample Data
-          </span>
-        </div>
-
-        {/* Floating Demo Toast */}
-        {demoNotice && (
+        {/* Floating Preview Toast */}
+        {previewNotice && (
           <div className="fixed bottom-6 right-6 z-50 bg-navy-900 text-white px-4 py-3 rounded-xl shadow-elevated border border-teal-500/40 flex items-center gap-2 text-xs font-semibold animate-fadeIn">
             <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
-            <span>{demoNotice}</span>
+            <span>{previewNotice}</span>
           </div>
         )}
 
@@ -176,7 +159,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
               <button
                 onClick={() => {
                   setViewRole('tenant');
-                  showDemoToast('Switched to Tenant Portal (Elena Rostova)');
+                  showPreviewToast('Switched to Tenant Portal (Elena Rostova)');
                 }}
                 className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg transition-all ${
                   viewRole === 'tenant' 
@@ -190,7 +173,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
               <button
                 onClick={() => {
                   setViewRole('landlord');
-                  showDemoToast('Switched to Landlord Management Center (Marcus Vance)');
+                  showPreviewToast('Switched to Landlord Management Center (Marcus Vance)');
                 }}
                 className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg transition-all ${
                   viewRole === 'landlord' 
@@ -373,7 +356,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                                 <button
                                   onClick={() => {
                                     if (onOpenReceipt) onOpenReceipt(item);
-                                    else showDemoToast(`Receipt ${item.receiptId} downloaded`);
+                                    else showPreviewToast(`Receipt ${item.receiptId} downloaded`);
                                   }}
                                   className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 font-semibold hover:text-teal-800 dark:hover:text-teal-300 hover:underline"
                                 >
@@ -404,7 +387,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                     </div>
                     <div className="flex items-center gap-2">
                       <button
-                        onClick={() => showDemoToast('WhatsApp reminder sent to Unit 5C (Pooja Verma)')}
+                        onClick={() => showPreviewToast('WhatsApp reminder sent to Unit 5C (Pooja Verma)')}
                         className="px-3 py-1.5 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
                       >
                         <Send className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
@@ -523,7 +506,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         Sub-meter 50% split of Unit 4B ₹3,100 bill
                       </p>
                       <button 
-                        onClick={() => showDemoToast('Viewing landlord uploaded BSES Power Bill...')}
+                        onClick={() => showPreviewToast('Viewing landlord uploaded BSES Power Bill...')}
                         className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors"
                       >
                         Inspect Landlord Bill PDF
@@ -545,7 +528,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         Fixed municipal water share for Unit 4B
                       </p>
                       <button 
-                        onClick={() => showDemoToast('Viewing Jal Board statement...')}
+                        onClick={() => showPreviewToast('Viewing Jal Board statement...')}
                         className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors"
                       >
                         View Meter Image
@@ -567,7 +550,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         300 Mbps unlimited fiber connection
                       </p>
                       <button 
-                        onClick={() => showDemoToast('Fiber ISP e-statement verified')}
+                        onClick={() => showPreviewToast('Fiber ISP e-statement verified')}
                         className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors"
                       >
                         View ISP Statement
@@ -588,7 +571,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </p>
                     </div>
                     <button
-                      onClick={() => showDemoToast('Upload prompt opened: Select new utility PDF invoice')}
+                      onClick={() => showPreviewToast('Upload prompt opened: Select new utility PDF invoice')}
                       className="px-3 py-1.5 bg-navy-900 dark:bg-teal-600 hover:bg-navy-850 dark:hover:bg-teal-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5 text-teal-400 dark:text-white" />
@@ -607,7 +590,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         Split across 8 unit sub-meters. 7 of 8 tenants have settled their allocated share.
                       </p>
                       <button 
-                        onClick={() => showDemoToast('Recalculating sub-meter allocation ratios...')}
+                        onClick={() => showPreviewToast('Recalculating sub-meter allocation ratios...')}
                         className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors"
                       >
                         Sub-Meter Reading Log
@@ -624,7 +607,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         Fixed ₹300 per unit across 8 occupied units. 8 of 8 settled.
                       </p>
                       <button 
-                        onClick={() => showDemoToast('Viewing Municipal Jal Board statement...')}
+                        onClick={() => showPreviewToast('Viewing Municipal Jal Board statement...')}
                         className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors"
                       >
                         Municipal Receipt
@@ -641,7 +624,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         Genset run-time: 14 hours during grid maintenance. Shared equally.
                       </p>
                       <button 
-                        onClick={() => showDemoToast('Viewing Genset diesel fuel invoices...')}
+                        onClick={() => showPreviewToast('Viewing Genset diesel fuel invoices...')}
                         className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors"
                       >
                         Fuel Log &amp; Receipts
@@ -718,7 +701,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                             {ticket.status}
                           </span>
                           <button
-                            onClick={() => showDemoToast(`Ticket ${ticket.id} timeline opened.`)}
+                            onClick={() => showPreviewToast(`Ticket ${ticket.id} timeline opened.`)}
                             className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:text-teal-800 dark:hover:text-teal-300 px-2 py-1 rounded hover:bg-slate-50 dark:hover:bg-navy-800"
                           >
                             View Thread &rarr;
@@ -741,7 +724,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </p>
                     </div>
                     <button
-                      onClick={() => showDemoToast('Vendor directory opened: 6 verified electricians, plumbers, HVAC techs')}
+                      onClick={() => showPreviewToast('Vendor directory opened: 6 verified electricians, plumbers, HVAC techs')}
                       className="px-3 py-1.5 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
                     >
                       <PhoneCall className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
@@ -764,13 +747,13 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </div>
                       <div className="flex items-center gap-2">
                         <button 
-                          onClick={() => showDemoToast('Vendor call connected to Ramesh Plumber')}
+                          onClick={() => showPreviewToast('Vendor call connected to Ramesh Plumber')}
                           className="px-3 py-1.5 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 text-slate-700 dark:text-slate-200 text-xs font-semibold rounded-lg"
                         >
                           Call Vendor
                         </button>
                         <button 
-                          onClick={() => showDemoToast('Ticket TICK-8042 marked resolved with repair invoice!')}
+                          onClick={() => showPreviewToast('Ticket TICK-8042 marked resolved with repair invoice!')}
                           className="px-3 py-1.5 bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold rounded-lg"
                         >
                           Mark Job Completed
@@ -851,7 +834,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                         <button
                           onClick={() => {
                             if (onViewDocument) onViewDocument(doc);
-                            else showDemoToast(`Opened preview for ${doc.name}`);
+                            else showPreviewToast(`Opened preview for ${doc.name}`);
                           }}
                           className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-navy-900 dark:text-slate-100 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-700 rounded-lg transition-colors"
                         >
@@ -875,7 +858,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </p>
                     </div>
                     <button
-                      onClick={() => showDemoToast('Drafting tool opened: Create registered lease agreement')}
+                      onClick={() => showPreviewToast('Drafting tool opened: Create registered lease agreement')}
                       className="px-3 py-1.5 bg-navy-900 dark:bg-teal-600 hover:bg-navy-850 dark:hover:bg-teal-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5 text-teal-400 dark:text-white" />
@@ -891,7 +874,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </div>
                       <h5 className="text-xs font-bold text-navy-900 dark:text-white mb-1">8 Registered Tenancy Agreements</h5>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">All contracts notarized with digital stamping.</p>
-                      <button onClick={() => showDemoToast('Viewing list of 8 unit contracts...')} className="w-full py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg">
+                      <button onClick={() => showPreviewToast('Viewing list of 8 unit contracts...')} className="w-full py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg">
                         View All Contracts
                       </button>
                     </div>
@@ -903,7 +886,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </div>
                       <h5 className="text-xs font-bold text-navy-900 dark:text-white mb-1">Building Fire &amp; Municipal NOC</h5>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">Annual inspection clearance certificate.</p>
-                      <button onClick={() => showDemoToast('Inspecting Fire Safety NOC...')} className="w-full py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg">
+                      <button onClick={() => showPreviewToast('Inspecting Fire Safety NOC...')} className="w-full py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg">
                         Inspect NOC PDF
                       </button>
                     </div>
@@ -915,7 +898,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </div>
                       <h5 className="text-xs font-bold text-navy-900 dark:text-white mb-1">Tenant Police Verification Registry</h5>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">Local police station acknowledgment receipts.</p>
-                      <button onClick={() => showDemoToast('Inspecting police verification registry...')} className="w-full py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg">
+                      <button onClick={() => showPreviewToast('Inspecting police verification registry...')} className="w-full py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg">
                         Inspect Verification Dossier
                       </button>
                     </div>
@@ -1010,7 +993,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       </p>
                     </div>
                     <button
-                      onClick={() => showDemoToast('Move-out walkthrough scheduler opened')}
+                      onClick={() => showPreviewToast('Move-out walkthrough scheduler opened')}
                       className="px-3 py-1.5 bg-navy-900 dark:bg-teal-600 hover:bg-navy-850 dark:hover:bg-teal-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1"
                     >
                       <Plus className="w-3.5 h-3.5 text-teal-400 dark:text-white" />
@@ -1081,7 +1064,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
             </div>
             <div className="flex items-center gap-3">
               <button
-                onClick={() => showDemoToast(`Exported full ${viewRole === 'tenant' ? 'tenancy records' : 'building rent roll'} as CSV`)}
+                onClick={() => showPreviewToast(`Exported full ${viewRole === 'tenant' ? 'tenancy records' : 'building rent roll'} as CSV`)}
                 className="hover:text-navy-900 dark:hover:text-white font-semibold transition-colors"
               >
                 Export CSV Statement
@@ -1091,7 +1074,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                 onClick={() => {
                   const newRole = viewRole === 'tenant' ? 'landlord' : 'tenant';
                   setViewRole(newRole);
-                  showDemoToast(`Switched view to ${newRole === 'tenant' ? 'Tenant Portal' : 'Landlord Management Hub'}`);
+                  showPreviewToast(`Switched view to ${newRole === 'tenant' ? 'Tenant Portal' : 'Landlord Management Hub'}`);
                 }}
                 className="text-teal-700 dark:text-teal-400 font-bold hover:text-teal-800 dark:hover:text-teal-300 transition-colors"
               >

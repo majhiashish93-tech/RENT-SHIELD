@@ -39,13 +39,14 @@ import {
   createMaintenanceTicket, 
   uploadRentalDocument, 
   payUtilityBill, 
-  seedDemoTenancyForUser,
+  registerTenantLease,
   formatINR, 
   formatDateIN 
 } from '../../services/tenantService';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { SubmitTicketModal } from './SubmitTicketModal';
 import { UploadDocumentModal } from './UploadDocumentModal';
+import { RegisterRentalModal } from './RegisterRentalModal';
 import { TenantEmptyState } from './TenantEmptyState';
 
 interface TenantDashboardProps {
@@ -81,6 +82,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
   const [documentModalOpen, setDocumentModalOpen] = useState(false);
+  const [registerRentalModalOpen, setRegisterRentalModalOpen] = useState(false);
   const [editNameOpen, setEditNameOpen] = useState(false);
   const [newName, setNewName] = useState(profile?.full_name || '');
   const [isUpdatingName, setIsUpdatingName] = useState(false);
@@ -126,22 +128,36 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
     };
   }, [user?.id]);
 
-  // Handle Seeding Demo Tenancy for testing
-  const handleSeedDemo = async () => {
-    if (!user?.id) return;
+  // Handle Registering Real Tenant Lease Contract
+  const handleRegisterLease = async (params: {
+    propertyName: string;
+    unitNumber?: string;
+    address: string;
+    city: string;
+    state?: string;
+    pincode?: string;
+    landlordEmail?: string;
+    monthlyRent: number;
+    securityDeposit: number;
+    startDate: string;
+    endDate?: string;
+    dueDayOfMonth: number;
+  }) => {
+    if (!user?.id) return { success: false, error: 'User not signed in' };
     setIsLoading(true);
-    const { data, error } = await seedDemoTenancyForUser(
-      user.id,
-      user.email || 'tenant@rentshield.com',
-      profile?.full_name || 'Valued Tenant'
-    );
-    if (error) {
-      showToast(`Error initializing demo tenancy: ${error}`);
+    const res = await registerTenantLease({
+      tenantId: user.id,
+      ...params,
+    });
+    if (res.error) {
+      showToast(`Error: ${res.error}`);
       setIsLoading(false);
+      return { success: false, error: res.error };
     } else {
-      setDashboardData(data);
+      setDashboardData(res.data);
       setIsLoading(false);
-      showToast('Real tenancy contract and demo records created in your Supabase database!');
+      showToast('Rental agreement registered successfully in Supabase!');
+      return { success: true };
     }
   };
 
@@ -387,7 +403,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
             userName={displayName}
             userEmail={displayEmail}
             onRefresh={loadData}
-            onSeedDemo={handleSeedDemo}
+            onRegisterRental={() => setRegisterRentalModalOpen(true)}
           />
         )}
 
@@ -1129,6 +1145,13 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
           onSubmit={handleUploadDocument}
         />
       )}
+
+      {/* MODAL: REGISTER RENTAL LEASE */}
+      <RegisterRentalModal
+        isOpen={registerRentalModalOpen}
+        onClose={() => setRegisterRentalModalOpen(false)}
+        onSubmit={handleRegisterLease}
+      />
 
       {/* MODAL 4: EDIT NAME */}
       {editNameOpen && (

@@ -34,10 +34,10 @@ VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...`;
               <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
             </span>
             <span className="font-semibold">
-              Phase 2 Active: Running in Sandbox Demo Mode (Supabase keys not detected in <code className="bg-amber-100 dark:bg-amber-900/60 px-1.5 py-0.5 rounded font-mono text-[11px]">.env.local</code>).
+              Supabase Configuration: Running in Offline Mode (Supabase keys not detected in <code className="bg-amber-100 dark:bg-amber-900/60 px-1.5 py-0.5 rounded font-mono text-[11px]">.env.local</code>).
             </span>
             <span className="hidden md:inline text-amber-700 dark:text-amber-300">
-              Registration, role guards, and dashboards are fully functional. Connect your Supabase project for cloud persistence.
+              Add your Supabase project URL and anon key to enable live database synchronization.
             </span>
           </div>
 

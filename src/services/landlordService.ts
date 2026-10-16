@@ -405,28 +405,11 @@ export async function connectTenantToProperty(params: {
 
     let tenantId = tenantProfile?.id;
 
-    // If tenant profile does not exist yet, we can create a placeholder profile or return helpful note
     if (!tenantId) {
-      // Check if user exists in auth or generate invited profile ID
-      const placeholderId = crypto.randomUUID();
-      const { data: newProfile, error: createProfileErr } = await supabase
-        .from('profiles')
-        .insert({
-          id: placeholderId,
-          email: cleanEmail,
-          full_name: cleanEmail.split('@')[0],
-          role: 'tenant',
-        })
-        .select()
-        .single();
-
-      if (createProfileErr) {
-        return {
-          data: null,
-          error: `Could not find an account with email "${cleanEmail}". Ask the tenant to sign up first, or check the email address.`,
-        };
-      }
-      tenantId = newProfile.id;
+      return {
+        data: null,
+        error: `No registered tenant found with email "${cleanEmail}". Ask your tenant to sign up on RentShield first so their dashboard can link securely.`,
+      };
     }
 
     // 2. Insert Tenancy contract
@@ -774,75 +757,4 @@ export async function uploadLandlordDocument(params: {
   }
 }
 
-/**
- * 1-Click Starter Portfolio Seeder for Landlord
- * Creates a real property and starter units in the landlord's database
- */
-export async function seedDemoLandlordPortfolio(landlordId: string): Promise<ServiceResponse<LandlordDashboardData>> {
-  if (!isSupabaseConfigured) {
-    return { data: null, error: 'Database not connected' };
-  }
 
-  try {
-    // 1. Create Starter Property
-    const { data: prop, error: propErr } = await supabase
-      .from('properties')
-      .insert({
-        landlord_id: landlordId,
-        name: 'Oakwood Manor Luxury Apartments',
-        unit_number: 'Building A (Units 101-105)',
-        address: '14/2 12th Main Rd, HAL 2nd Stage, Indiranagar',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        pincode: '560038',
-        property_type: '2BHK',
-        monthly_rent: 28000.00,
-        security_deposit: 150000.00,
-        description: 'Premium residential community with 24/7 security, power backup, and dedicated parking.',
-      })
-      .select()
-      .single();
-
-    if (propErr) {
-      return { data: null, error: `Failed to create property: ${propErr.message}` };
-    }
-
-    // 2. Create Starter Units
-    try {
-      await supabase.from('property_units').insert([
-        {
-          property_id: prop.id,
-          unit_number: 'Unit 101',
-          bedrooms: 2,
-          bathrooms: 2,
-          monthly_rent: 28000.00,
-          occupancy_status: 'vacant',
-        },
-        {
-          property_id: prop.id,
-          unit_number: 'Unit 102',
-          bedrooms: 3,
-          bathrooms: 3,
-          monthly_rent: 36000.00,
-          occupancy_status: 'vacant',
-        },
-      ]);
-    } catch {
-      // Table might not be migrated yet
-    }
-
-    // 3. Activity log
-    await supabase.from('activity_logs').insert({
-      user_id: landlordId,
-      action: 'Starter Portfolio Created',
-      details: {
-        property: prop.name,
-      },
-    });
-
-    return await fetchLandlordDashboardData(landlordId);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { data: null, error: msg };
-  }
-}

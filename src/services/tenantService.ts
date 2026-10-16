@@ -415,275 +415,139 @@ export async function payUtilityBill(params: {
 }
 
 /**
- * Seed a real test tenancy in Supabase for the current user
- * Useful for 1-click onboarding or instant verification in the user's live database!
+ * Register a real rental lease directly from the tenant portal
  */
-export async function seedDemoTenancyForUser(
-  userId: string,
-  _userEmail: string,
-  _userName: string
-): Promise<ServiceResponse<TenantDashboardData>> {
+export async function registerTenantLease(params: {
+  tenantId: string;
+  propertyName: string;
+  unitNumber?: string;
+  address: string;
+  city: string;
+  state?: string;
+  pincode?: string;
+  landlordEmail?: string;
+  monthlyRent: number;
+  securityDeposit: number;
+  startDate: string;
+  endDate?: string;
+  dueDayOfMonth: number;
+}): Promise<ServiceResponse<TenantDashboardData>> {
   if (!isSupabaseConfigured) {
     return { data: null, error: 'Database not connected' };
   }
 
   try {
-    const landlordId = '11111111-1111-4111-a111-111111111111';
+    let landlordId = params.tenantId;
 
-    // 1. Preferred & Secure Method: Call Database RPC with elevated security definer
-    const { data: rpcData, error: rpcError } = await supabase.rpc('seed_demo_tenancy_for_user', {
-      target_tenant_id: userId,
-    });
+    // If landlord email was provided, check if that landlord has an account
+    if (params.landlordEmail?.trim()) {
+      const cleanEmail = params.landlordEmail.trim().toLowerCase();
+      const { data: landlordProf } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('email', cleanEmail)
+        .maybeSingle();
 
-    if (!rpcError && rpcData?.success) {
-      return await fetchTenantDashboardData(userId);
-    }
-
-    if (rpcError && rpcError.message.includes('seed_demo_tenancy_for_user')) {
-      return {
-        data: null,
-        error: 'Please run the "20261016_fix_sample_tenancy_rpc.sql" script in your Supabase SQL Editor to enable 1-click sample tenancy creation.',
-      };
-    }
-
-    // 2. Client-side fallback: Check if a property already exists
-    const { data: existingProps } = await supabase
-      .from('properties')
-      .select('*')
-      .limit(1);
-
-    if (existingProps && existingProps.length > 0) {
-      const prop = existingProps[0];
-      const { data: tenancy, error: tenErr } = await supabase
-        .from('tenancies')
-        .insert({
-          property_id: prop.id,
-          tenant_id: userId,
-          landlord_id: prop.landlord_id,
-          rent_amount: prop.monthly_rent || 24500.00,
-          start_date: '2026-01-01',
-          end_date: '2026-12-31',
-          due_day_of_month: 5,
-          status: 'active',
-        })
-        .select()
-        .single();
-
-      if (!tenErr && tenancy) {
-        return await fetchTenantDashboardData(userId);
+      if (landlordProf?.id) {
+        landlordId = landlordProf.id;
       }
     }
 
-    if (rpcError) {
-      return { data: null, error: rpcError.message };
-    }
-
-    // 2. Create the Property
-    const { data: property, error: propErr } = await supabase
+    // 1. Create property record
+    const { data: prop, error: propErr } = await supabase
       .from('properties')
       .insert({
         landlord_id: landlordId,
-        name: 'Oakwood Manor Luxury Apartments',
-        unit_number: 'Apt 4B - 4th Floor',
-        address: '14/2 12th Main Rd, HAL 2nd Stage, Indiranagar',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        pincode: '560038',
+        name: params.propertyName.trim(),
+        unit_number: params.unitNumber?.trim() || 'Unit 1',
+        address: params.address.trim(),
+        city: params.city.trim() || 'Bengaluru',
+        state: params.state?.trim() || 'Karnataka',
+        pincode: params.pincode?.trim() || '560038',
         property_type: '2BHK',
-        monthly_rent: 24500.00,
-        security_deposit: 150000.00,
+        monthly_rent: params.monthlyRent,
+        security_deposit: params.securityDeposit,
       })
       .select()
       .single();
 
-    if (propErr || !property) {
-      // Fallback if property already exists
-      const { data: existingProp } = await supabase
-        .from('properties')
-        .select('*')
-        .eq('landlord_id', landlordId)
-        .limit(1)
-        .single();
-
-      if (!existingProp) {
-        return { data: null, error: propErr?.message || 'Failed to create property' };
-      }
+    if (propErr || !prop) {
+      return { data: null, error: `Failed to create property: ${propErr?.message || 'Unknown error'}` };
     }
 
-    const activeProperty = property || (await supabase.from('properties').select('*').eq('landlord_id', landlordId).single()).data;
-
-    // 3. Create the Tenancy contract
+    // 2. Create tenancy record
     const { data: tenancy, error: tenErr } = await supabase
       .from('tenancies')
       .insert({
-        property_id: activeProperty.id,
-        tenant_id: userId,
+        property_id: prop.id,
+        tenant_id: params.tenantId,
         landlord_id: landlordId,
-        rent_amount: 24500.00,
-        start_date: '2026-01-01',
-        end_date: '2026-12-31',
-        due_day_of_month: 5,
+        rent_amount: params.monthlyRent,
+        start_date: params.startDate,
+        end_date: params.endDate || null,
+        due_day_of_month: params.dueDayOfMonth || 5,
         status: 'active',
       })
       .select()
       .single();
 
     if (tenErr || !tenancy) {
-      return { data: null, error: `Failed to link tenancy: ${tenErr?.message}` };
+      return { data: null, error: `Failed to link tenancy: ${tenErr?.message || 'Unknown error'}` };
     }
 
-    // 4. Seed Rent Payments (Past and Current)
-    await supabase.from('rent_payments').insert([
-      {
+    // 3. Create security deposit record if provided
+    if (params.securityDeposit > 0) {
+      await supabase.from('security_deposits').insert({
         tenancy_id: tenancy.id,
-        billing_period: 'October 2026',
-        amount_due: 24500.00,
-        amount_paid: 24500.00,
-        due_date: '2026-10-05',
-        payment_date: '2026-10-04T10:30:00Z',
-        payment_method: 'UPI',
-        transaction_ref: 'UPI-98421039824',
-        receipt_number: 'RSH-INR-2026-10-01',
-        status: 'paid',
-        notes: 'Timely payment via PhonePe AutoPay',
-      },
-      {
-        tenancy_id: tenancy.id,
-        billing_period: 'November 2026',
-        amount_due: 24500.00,
-        amount_paid: 0.00,
-        due_date: '2026-11-05',
-        status: 'pending',
-        notes: 'Upcoming billing cycle',
-      },
-    ]);
+        deposit_amount: params.securityDeposit,
+        amount_returned: 0,
+        deductions_amount: 0,
+        status: 'held',
+      });
+    }
 
-    // 5. Seed Utility Bills
-    await supabase.from('utility_bills').insert([
-      {
-        tenancy_id: tenancy.id,
-        utility_type: 'electricity',
-        provider_name: 'BESCOM Bengaluru',
-        billing_period: 'September 2026',
-        amount: 1850.00,
-        due_date: '2026-10-20',
-        status: 'pending',
-      },
-      {
-        tenancy_id: tenancy.id,
-        utility_type: 'water',
-        provider_name: 'BWSSB Indiranagar',
-        billing_period: 'September 2026',
-        amount: 420.00,
-        due_date: '2026-10-18',
-        status: 'paid',
-        payment_date: '2026-10-10T12:00:00Z',
-        payment_ref: 'BWSSB-PAY-7729',
-      },
-      {
-        tenancy_id: tenancy.id,
-        utility_type: 'maintenance',
-        provider_name: 'Oakwood OA Association',
-        billing_period: 'October 2026',
-        amount: 2500.00,
-        due_date: '2026-10-25',
-        status: 'pending',
-      },
-    ]);
+    // 4. Create initial rent invoice for current month
+    const now = new Date();
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const currentBillingPeriod = `${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+    const dueDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(params.dueDayOfMonth || 5).padStart(2, '0')}`;
 
-    // 6. Seed Security Deposit
-    await supabase.from('security_deposits').insert({
+    await supabase.from('rent_payments').insert({
       tenancy_id: tenancy.id,
-      deposit_amount: 150000.00,
-      amount_returned: 0.00,
-      deductions_amount: 0.00,
-      deduction_records: [],
-      status: 'held',
-      bank_guarantee_ref: 'HDFC-ESCROW-BLR-884129',
+      billing_period: currentBillingPeriod,
+      amount_due: params.monthlyRent,
+      amount_paid: 0,
+      due_date: dueDateStr,
+      status: 'pending',
+      receipt_number: `INV-${Date.now().toString().slice(-6)}`,
+      notes: 'Initial monthly rent obligation',
     });
 
-    // 7. Seed Rental Documents
-    await supabase.from('rental_documents').insert([
-      {
-        tenancy_id: tenancy.id,
-        name: 'Registered Lease Agreement (11 Months)',
-        document_type: 'lease_agreement',
-        storage_path: `documents/${tenancy.id}/lease_agreement_2026.pdf`,
-        file_size: '3.4 MB',
-        is_verified: true,
+    // 5. Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.tenantId,
+      tenancy_id: tenancy.id,
+      action: 'Rental Agreement Registered',
+      details: {
+        property: params.propertyName,
+        rent: params.monthlyRent,
+        deposit: params.securityDeposit,
       },
-      {
-        tenancy_id: tenancy.id,
-        name: 'October 2026 Digital Rent Receipt',
-        document_type: 'rent_receipt',
-        storage_path: `documents/${tenancy.id}/receipt_oct_2026.pdf`,
-        file_size: '412 KB',
-        is_verified: true,
-      },
-      {
-        tenancy_id: tenancy.id,
-        name: 'Move-in Video & Photographic Inspection',
-        document_type: 'move_in_inspection',
-        storage_path: `documents/${tenancy.id}/inspection_report.pdf`,
-        file_size: '12.8 MB',
-        is_verified: true,
-      },
-    ]);
+    });
 
-    // 8. Seed Maintenance Tickets
-    await supabase.from('maintenance_tickets').insert([
-      {
-        tenancy_id: tenancy.id,
-        ticket_number: 'TICK-8041',
-        title: 'Master Bathroom Mixer Tap Pressure Drop',
-        description: 'Low water flow from the thermostatic mixer shower valve.',
-        category: 'Plumbing',
-        priority: 'Medium',
-        status: 'In Progress',
-        estimated_resolution: 'Technician visit scheduled today at 4:30 PM',
-        photos_count: 2,
-      },
-      {
-        tenancy_id: tenancy.id,
-        ticket_number: 'TICK-7910',
-        title: 'Balcony Weatherproof Power Socket Replacement',
-        description: 'Outdoor socket tripping during heavy monsoon rains.',
-        category: 'Electrical',
-        priority: 'High',
-        status: 'Resolved',
-        estimated_resolution: 'Waterproof IP66 enclosure installed',
-        photos_count: 1,
-      },
-    ]);
-
-    // 9. Seed Activity Log & Notification
-    await supabase.from('activity_logs').insert([
-      {
-        user_id: userId,
-        tenancy_id: tenancy.id,
-        action: 'Tenancy Initialized & Verified',
-        details: { property: 'Oakwood Manor Apt 4B', rent: 24500 },
-      },
-      {
-        user_id: userId,
-        tenancy_id: tenancy.id,
-        action: 'October Rent Paid',
-        details: { amount: 24500, method: 'UPI' },
-      },
-    ]);
-
+    // 6. Notify tenant
     await supabase.from('notifications').insert({
-      user_id: userId,
-      title: 'Welcome to RentShield Hub',
-      message: `Your tenancy for ${activeProperty.name} (${activeProperty.unit_number}) is fully active.`,
+      user_id: params.tenantId,
+      title: 'Rental Agreement Linked',
+      message: `Your tenancy for ${params.propertyName} is now active. Monthly rent: ${formatINR(params.monthlyRent)}.`,
       notification_type: 'general',
     });
 
-    // Re-fetch clean dashboard state
-    return await fetchTenantDashboardData(userId);
+    // 7. Re-fetch clean dashboard state
+    return await fetchTenantDashboardData(params.tenantId);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error('Error seeding tenancy:', err);
+    console.error('Error registering rental:', err);
     return { data: null, error: msg };
   }
 }
