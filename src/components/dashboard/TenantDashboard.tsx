@@ -451,7 +451,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                 <div>
                   <p className="text-[11px] text-slate-400 font-medium">Security Deposit Vault</p>
                   <p className="text-lg font-bold text-teal-300 mt-0.5">
-                    {formatINR(deposit ? deposit.deposit_amount - deposit.deductions_amount : property.security_deposit)}
+                    {formatINR(deposit ? deposit.deposit_amount - deposit.deductions_amount : (property?.security_deposit || 0))}
                   </p>
                   <p className="text-[10px] text-slate-400">
                     Status: <span className="capitalize font-semibold text-emerald-400">{deposit?.status || 'held'}</span>
@@ -964,7 +964,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                     <div className="p-4 rounded-xl bg-slate-50 dark:bg-navy-950">
                       <p className="text-xs text-slate-500 dark:text-slate-400">Initial Escrow Deposit</p>
                       <p className="text-xl font-bold text-slate-900 dark:text-white mt-1">
-                        {formatINR(deposit?.deposit_amount || property.security_deposit)}
+                        {formatINR(deposit?.deposit_amount ?? (property?.security_deposit || 0))}
                       </p>
                       <p className="text-[10px] text-teal-500 mt-0.5">Government compliant lock-in</p>
                     </div>
@@ -980,7 +980,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                     <div className="p-4 rounded-xl bg-teal-50/50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60">
                       <p className="text-xs text-teal-800 dark:text-teal-300">Protected Net Balance</p>
                       <p className="text-xl font-bold text-teal-600 dark:text-teal-400 mt-1">
-                        {formatINR((deposit?.deposit_amount || property.security_deposit) - (deposit?.deductions_amount || 0))}
+                        {formatINR((deposit?.deposit_amount ?? (property?.security_deposit || 0)) - (deposit?.deductions_amount || 0))}
                       </p>
                       <p className="text-[10px] text-teal-700 dark:text-teal-300 mt-0.5">
                         Ref: {deposit?.bank_guarantee_ref || 'HDFC-ESCROW-BLR-884129'}

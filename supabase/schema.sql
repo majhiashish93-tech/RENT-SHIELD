@@ -112,14 +112,30 @@ CREATE TABLE IF NOT EXISTS public.properties (
   property_type TEXT NOT NULL DEFAULT '2BHK' CHECK (property_type IN ('1BHK', '2BHK', '3BHK', '4BHK+', 'Studio', 'Villa', 'Commercial')),
   monthly_rent NUMERIC(10, 2) NOT NULL CHECK (monthly_rent >= 0),
   security_deposit NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (security_deposit >= 0),
+  description TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 6b. Property Units Table (Units within a property/building)
+CREATE TABLE IF NOT EXISTS public.property_units (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  property_id UUID NOT NULL REFERENCES public.properties(id) ON DELETE CASCADE,
+  unit_number TEXT NOT NULL,
+  bedrooms INT NOT NULL DEFAULT 1 CHECK (bedrooms >= 0),
+  bathrooms INT NOT NULL DEFAULT 1 CHECK (bathrooms >= 0),
+  monthly_rent NUMERIC(10, 2) NOT NULL CHECK (monthly_rent >= 0),
+  occupancy_status TEXT NOT NULL DEFAULT 'vacant' CHECK (occupancy_status IN ('vacant', 'occupied', 'maintenance')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  UNIQUE(property_id, unit_number)
 );
 
 -- 7. Tenancies Table (Tenant-Property Contract Relationship)
 CREATE TABLE IF NOT EXISTS public.tenancies (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   property_id UUID NOT NULL REFERENCES public.properties(id) ON DELETE CASCADE,
+  property_unit_id UUID REFERENCES public.property_units(id) ON DELETE SET NULL,
   tenant_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   landlord_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   rent_amount NUMERIC(10, 2) NOT NULL CHECK (rent_amount > 0),
@@ -234,9 +250,12 @@ CREATE TABLE IF NOT EXISTS public.activity_logs (
 -- PERFORMANCE INDEXES
 -- ====================================================================
 CREATE INDEX IF NOT EXISTS idx_properties_landlord ON public.properties(landlord_id);
+CREATE INDEX IF NOT EXISTS idx_property_units_property ON public.property_units(property_id);
+CREATE INDEX IF NOT EXISTS idx_property_units_status ON public.property_units(occupancy_status);
 CREATE INDEX IF NOT EXISTS idx_tenancies_tenant ON public.tenancies(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_tenancies_landlord ON public.tenancies(landlord_id);
 CREATE INDEX IF NOT EXISTS idx_tenancies_property ON public.tenancies(property_id);
+CREATE INDEX IF NOT EXISTS idx_tenancies_property_unit ON public.tenancies(property_unit_id);
 CREATE INDEX IF NOT EXISTS idx_rent_payments_tenancy ON public.rent_payments(tenancy_id);
 CREATE INDEX IF NOT EXISTS idx_utility_bills_tenancy ON public.utility_bills(tenancy_id);
 CREATE INDEX IF NOT EXISTS idx_documents_tenancy ON public.rental_documents(tenancy_id);
@@ -248,6 +267,7 @@ CREATE INDEX IF NOT EXISTS idx_activity_logs_user ON public.activity_logs(user_i
 -- ROW LEVEL SECURITY (RLS) POLICIES FOR ALL TABLES
 -- ====================================================================
 ALTER TABLE public.properties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.property_units ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenancies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.rent_payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.utility_bills ENABLE ROW LEVEL SECURITY;
@@ -271,6 +291,36 @@ CREATE POLICY "Tenants view their leased property"
     EXISTS (
       SELECT 1 FROM public.tenancies t 
       WHERE t.property_id = public.properties.id 
+      AND t.tenant_id = auth.uid()
+    )
+  );
+
+-- Property Units
+DROP POLICY IF EXISTS "Landlords manage their property units" ON public.property_units;
+CREATE POLICY "Landlords manage their property units"
+  ON public.property_units FOR ALL
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.properties p
+      WHERE p.id = public.property_units.property_id
+      AND p.landlord_id = auth.uid()
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.properties p
+      WHERE p.id = public.property_units.property_id
+      AND p.landlord_id = auth.uid()
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenants view their leased unit" ON public.property_units;
+CREATE POLICY "Tenants view their leased unit"
+  ON public.property_units FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.property_unit_id = public.property_units.id 
       AND t.tenant_id = auth.uid()
     )
   );

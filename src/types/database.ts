@@ -1,22 +1,39 @@
 import type { UserProfile } from './index';
 
 export type PropertyType = '1BHK' | '2BHK' | '3BHK' | '4BHK+' | 'Studio' | 'Villa' | 'Commercial';
+export type OccupancyStatus = 'vacant' | 'occupied' | 'maintenance';
+
+export interface PropertyUnit {
+  id: string;
+  property_id: string;
+  unit_number: string;
+  bedrooms?: number;
+  bathrooms?: number;
+  monthly_rent: number;
+  occupancy_status: OccupancyStatus;
+  created_at?: string;
+  updated_at?: string;
+  property?: Property;
+  active_tenancy?: Tenancy;
+}
 
 export interface Property {
   id: string;
   landlord_id: string;
   name: string;
-  unit_number: string;
+  unit_number?: string;
   address: string;
   city: string;
   state: string;
   pincode: string;
   property_type: PropertyType;
-  monthly_rent: number;
-  security_deposit: number;
+  monthly_rent?: number;
+  security_deposit?: number;
+  description?: string;
   created_at?: string;
   updated_at?: string;
   landlord?: UserProfile;
+  units?: PropertyUnit[];
 }
 
 export type TenancyStatus = 'active' | 'pending' | 'expired' | 'terminated';
@@ -24,6 +41,7 @@ export type TenancyStatus = 'active' | 'pending' | 'expired' | 'terminated';
 export interface Tenancy {
   id: string;
   property_id: string;
+  property_unit_id?: string;
   tenant_id: string;
   landlord_id: string;
   rent_amount: number;
@@ -34,6 +52,7 @@ export interface Tenancy {
   created_at?: string;
   updated_at?: string;
   property?: Property;
+  unit?: PropertyUnit;
   landlord?: UserProfile;
   tenant?: UserProfile;
 }
@@ -181,3 +200,28 @@ export interface TenantDashboardData {
   notifications: NotificationItem[];
   activities: ActivityLog[];
 }
+
+export interface LandlordStats {
+  totalCollectedCurrentMonth: number;
+  totalOutstandingCurrentMonth: number;
+  totalSecurityDeposits: number;
+  occupancyRate: number;
+  totalProperties: number;
+  totalUnits: number;
+  occupiedUnits: number;
+  activeTicketsCount: number;
+}
+
+export interface LandlordDashboardData {
+  properties: Property[];
+  units: PropertyUnit[];
+  tenancies: Tenancy[];
+  payments: RentPayment[];
+  utilityBills: UtilityBill[];
+  tickets: DbMaintenanceTicket[];
+  documents: DbRentalDocument[];
+  notifications: NotificationItem[];
+  activities: ActivityLog[];
+  stats: LandlordStats;
+}
+
