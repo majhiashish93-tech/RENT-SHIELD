@@ -29,8 +29,8 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
   defaultPeriod,
   onSubmit,
 }) => {
-  const [billingPeriod, setBillingPeriod] = useState(defaultPeriod || 'October 2026');
-  const [amountPaid, setAmountPaid] = useState(defaultAmount || 24500);
+  const [billingPeriod, setBillingPeriod] = useState(() => defaultPeriod || new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(new Date()));
+  const [amountPaid, setAmountPaid] = useState(defaultAmount || 0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('UPI');
   const [transactionRef, setTransactionRef] = useState('');
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);

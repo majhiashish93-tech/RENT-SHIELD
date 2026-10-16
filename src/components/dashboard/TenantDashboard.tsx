@@ -87,6 +87,8 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
   const [newName, setNewName] = useState(profile?.full_name || '');
   const [isUpdatingName, setIsUpdatingName] = useState(false);
 
+  const [fallbackBillingMonth] = useState(() => new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(new Date()));
+
   // Notifications / Toasts
   const [notification, setNotification] = useState<string | null>(null);
 
@@ -1119,8 +1121,8 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
           isOpen={paymentModalOpen}
           onClose={() => setPaymentModalOpen(false)}
           tenancyId={dashboardData.tenancy.id}
-          defaultAmount={dashboardData.tenancy.rent_amount}
-          defaultPeriod="October 2026"
+          defaultAmount={currentRentPayment?.amount_due || dashboardData.tenancy.rent_amount}
+          defaultPeriod={currentRentPayment?.billing_period || fallbackBillingMonth}
           onSubmit={handleRecordPayment}
         />
       )}
