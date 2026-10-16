@@ -1,0 +1,1172 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  ShieldCheck, 
+  Receipt, 
+  Zap, 
+  Wrench, 
+  FileText, 
+  CheckCircle2, 
+  Clock, 
+  Plus, 
+  Eye, 
+  LogOut, 
+  ArrowLeft,
+  Sun,
+  Moon,
+  Sparkles,
+  User,
+  Shield,
+  AlertCircle,
+  RefreshCw,
+  CreditCard,
+  Activity,
+  Check
+} from 'lucide-react';
+import { useAuth } from '../../context/useAuth';
+import type { 
+  RentRecord, 
+  RentalDocument,
+  TenantDashboardData,
+  UtilityBill,
+  PaymentMethod,
+  TicketCategory,
+  TicketPriority,
+  DbDocumentType
+} from '../../types';
+import { 
+  fetchTenantDashboardData, 
+  recordRentPayment, 
+  createMaintenanceTicket, 
+  uploadRentalDocument, 
+  payUtilityBill, 
+  seedDemoTenancyForUser,
+  formatINR, 
+  formatDateIN 
+} from '../../services/tenantService';
+import { RecordPaymentModal } from './RecordPaymentModal';
+import { SubmitTicketModal } from './SubmitTicketModal';
+import { UploadDocumentModal } from './UploadDocumentModal';
+import { TenantEmptyState } from './TenantEmptyState';
+
+interface TenantDashboardProps {
+  onBackToHome: () => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onViewDocument: (doc: RentalDocument) => void;
+  onOpenReceipt: (record: RentRecord) => void;
+}
+
+export const TenantDashboard: React.FC<TenantDashboardProps> = ({
+  onBackToHome,
+  theme,
+  onToggleTheme,
+  onViewDocument,
+  onOpenReceipt,
+}) => {
+  const { profile, user, signOut, updateProfileName } = useAuth();
+  
+  // Tab state
+  const [activeTab, setActiveTab] = useState<'ledger' | 'utility' | 'tickets' | 'documents' | 'deposit' | 'activity' | 'profile'>('ledger');
+  
+  // Real database state
+  const [dashboardData, setDashboardData] = useState<TenantDashboardData | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Filters
+  const [ledgerFilter, setLedgerFilter] = useState<'all' | 'paid' | 'pending' | 'overdue'>('all');
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'Reported' | 'In Progress' | 'Resolved'>('all');
+
+  // Modals
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [documentModalOpen, setDocumentModalOpen] = useState(false);
+  const [editNameOpen, setEditNameOpen] = useState(false);
+  const [newName, setNewName] = useState(profile?.full_name || '');
+  const [isUpdatingName, setIsUpdatingName] = useState(false);
+
+  // Notifications / Toasts
+  const [notification, setNotification] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setNotification(msg);
+    setTimeout(() => setNotification(null), 4000);
+  };
+
+  const loadData = async () => {
+    if (!user?.id) return;
+    setIsLoading(true);
+    setLoadError(null);
+
+    const { data, error } = await fetchTenantDashboardData(user.id);
+    if (error) {
+      setLoadError(error);
+    } else {
+      setDashboardData(data);
+    }
+    setIsLoading(false);
+  };
+
+  useEffect(() => {
+    if (!user?.id) return;
+    let isCurrent = true;
+
+    fetchTenantDashboardData(user.id).then(({ data, error }) => {
+      if (!isCurrent) return;
+      if (error) {
+        setLoadError(error);
+      } else {
+        setDashboardData(data);
+      }
+      setIsLoading(false);
+    });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [user?.id]);
+
+  // Handle Seeding Demo Tenancy for testing
+  const handleSeedDemo = async () => {
+    if (!user?.id) return;
+    setIsLoading(true);
+    const { data, error } = await seedDemoTenancyForUser(
+      user.id,
+      user.email || 'tenant@rentshield.com',
+      profile?.full_name || 'Valued Tenant'
+    );
+    if (error) {
+      showToast(`Error initializing demo tenancy: ${error}`);
+      setIsLoading(false);
+    } else {
+      setDashboardData(data);
+      setIsLoading(false);
+      showToast('Real tenancy contract and demo records created in your Supabase database!');
+    }
+  };
+
+  // Handlers for quick actions
+  const handleRecordPayment = async (params: {
+    tenancyId: string;
+    billingPeriod: string;
+    amountDue: number;
+    amountPaid: number;
+    paymentMethod: PaymentMethod;
+    transactionRef: string;
+    paymentDate: string;
+    notes: string;
+  }) => {
+    if (!user?.id) return { success: false, error: 'User not signed in' };
+    const res = await recordRentPayment({
+      ...params,
+      userId: user.id,
+    });
+    if (res.error) {
+      return { success: false, error: res.error };
+    }
+    await loadData();
+    showToast(`Payment of ${formatINR(params.amountPaid)} recorded with receipt ${res.data?.receipt_number}`);
+    return { success: true };
+  };
+
+  const handleCreateTicket = async (params: {
+    tenancyId: string;
+    title: string;
+    description: string;
+    category: TicketCategory;
+    priority: TicketPriority;
+  }) => {
+    if (!user?.id) return { success: false, error: 'User not signed in' };
+    const res = await createMaintenanceTicket({
+      ...params,
+      userId: user.id,
+    });
+    if (res.error) {
+      return { success: false, error: res.error };
+    }
+    await loadData();
+    showToast(`Complaint ticket #${res.data?.ticket_number} dispatched to property manager`);
+    return { success: true };
+  };
+
+  const handleUploadDocument = async (params: {
+    tenancyId: string;
+    name: string;
+    documentType: DbDocumentType;
+    fileSize?: string;
+  }) => {
+    if (!user?.id) return { success: false, error: 'User not signed in' };
+    const res = await uploadRentalDocument({
+      ...params,
+      userId: user.id,
+    });
+    if (res.error) {
+      return { success: false, error: res.error };
+    }
+    await loadData();
+    showToast(`Document "${params.name}" secured in vault`);
+    return { success: true };
+  };
+
+  const handlePayBill = async (bill: UtilityBill) => {
+    if (!user?.id || !dashboardData?.tenancy) return;
+    const res = await payUtilityBill({
+      billId: bill.id,
+      userId: user.id,
+      tenancyId: dashboardData.tenancy.id,
+    });
+    if (res.error) {
+      showToast(`Error settling bill: ${res.error}`);
+    } else {
+      await loadData();
+      showToast(`${bill.utility_type.toUpperCase()} bill settled (${formatINR(bill.amount)})`);
+    }
+  };
+
+  const handleSaveName = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    setIsUpdatingName(true);
+    const res = await updateProfileName(newName.trim());
+    setIsUpdatingName(false);
+    if (res.success) {
+      setEditNameOpen(false);
+      showToast('Profile name updated in database.');
+    } else {
+      showToast(res.error || 'Failed to update name.');
+    }
+  };
+
+  const displayName = profile?.full_name || user?.user_metadata?.full_name || 'Valued Tenant';
+  const displayEmail = profile?.email || user?.email || 'tenant@rentshield.com';
+
+  const tenancy = dashboardData?.tenancy;
+  const property = dashboardData?.property;
+  const landlord = dashboardData?.landlord;
+  const rentPayments = dashboardData?.rentPayments || [];
+  const utilityBills = dashboardData?.utilityBills || [];
+  const deposit = dashboardData?.securityDeposit;
+  const tickets = dashboardData?.tickets || [];
+  const documents = dashboardData?.documents || [];
+  const activities = dashboardData?.activities || [];
+
+  // Derived metrics from real database records
+  const currentRentPayment = rentPayments.find(p => p.status === 'pending' || p.status === 'overdue') || rentPayments[0];
+  const totalPendingUtilities = utilityBills
+    .filter(b => b.status === 'pending' || b.status === 'overdue')
+    .reduce((sum, b) => sum + Number(b.amount), 0);
+  const activeTicketsCount = tickets.filter(t => t.status !== 'Resolved').length;
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-navy-950 text-slate-800 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
+      
+      {/* Toast Notification */}
+      {notification && (
+        <div className="fixed top-20 right-4 z-50 bg-navy-900 text-white px-4 py-3 rounded-xl shadow-elevated border border-teal-500/40 flex items-center gap-2.5 text-xs font-semibold animate-fadeIn">
+          <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
+          <span>{notification}</span>
+        </div>
+      )}
+
+      {/* Top Application Bar */}
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-navy-900/95 backdrop-blur-md border-b border-slate-200 dark:border-navy-800 px-4 sm:px-6 py-3">
+        <div className="max-w-7xl mx-auto flex items-center justify-between">
+          
+          <div className="flex items-center gap-4">
+            <button
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-navy-900 dark:hover:text-white p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors"
+              title="Return to Landing Page"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Landing Page</span>
+            </button>
+
+            <div className="h-5 w-px bg-slate-200 dark:bg-navy-700 hidden sm:block" />
+
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-navy-900 dark:bg-teal-600 flex items-center justify-center text-teal-400 dark:text-white shadow-xs">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="font-extrabold text-base tracking-tight text-navy-900 dark:text-white">
+                  Rent<span className="text-teal-600 dark:text-teal-400">Shield</span>
+                </span>
+                <span className="ml-2 text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 rounded">
+                  Tenant Portal
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Refresh Data Button */}
+            <button
+              onClick={loadData}
+              disabled={isLoading}
+              className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-navy-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800 transition-all border border-slate-200/80 dark:border-navy-700"
+              title="Refresh database records"
+              aria-label="Refresh records"
+            >
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-teal-500' : ''}`} />
+            </button>
+
+            {/* Theme Toggle */}
+            <button
+              onClick={onToggleTheme}
+              className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:text-navy-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-navy-800 transition-all border border-slate-200/80 dark:border-navy-700"
+              aria-label="Toggle theme"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-600" />}
+            </button>
+
+            {/* User Profile Pill */}
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-slate-100 dark:bg-navy-800 rounded-xl border border-slate-200/60 dark:border-navy-700">
+              <div className="w-6 h-6 rounded-full bg-teal-500/20 text-teal-700 dark:text-teal-300 flex items-center justify-center text-xs font-bold">
+                {displayName.charAt(0).toUpperCase()}
+              </div>
+              <div className="flex flex-col text-left">
+                <span className="text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                  {displayName}
+                </span>
+                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                  {displayEmail}
+                </span>
+              </div>
+            </div>
+
+            {/* Sign Out Button */}
+            <button
+              onClick={() => signOut()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl border border-rose-200 dark:border-rose-900/50 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Log Out</span>
+            </button>
+          </div>
+
+        </div>
+      </header>
+
+      {/* Error Alert Strip */}
+      {loadError && (
+        <div className="bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200 dark:border-rose-800 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between">
+          <div className="flex items-center gap-2 max-w-4xl mx-auto w-full">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+            <span>Failed to load database records: {loadError}</span>
+            <button
+              onClick={loadData}
+              className="ml-auto underline font-bold hover:text-rose-900 dark:hover:text-white"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex-1 w-full space-y-6">
+
+        {/* LOADING SKELETON */}
+        {isLoading && !dashboardData && (
+          <div className="space-y-6 animate-pulse">
+            <div className="h-44 bg-slate-200 dark:bg-navy-850 rounded-2xl" />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              <div className="h-24 bg-slate-200 dark:bg-navy-850 rounded-xl" />
+              <div className="h-24 bg-slate-200 dark:bg-navy-850 rounded-xl" />
+              <div className="h-24 bg-slate-200 dark:bg-navy-850 rounded-xl" />
+              <div className="h-24 bg-slate-200 dark:bg-navy-850 rounded-xl" />
+            </div>
+            <div className="h-80 bg-slate-200 dark:bg-navy-850 rounded-2xl" />
+          </div>
+        )}
+
+        {/* EMPTY STATE: NO ACTIVE TENANCY */}
+        {!isLoading && (!tenancy || !property) && (
+          <TenantEmptyState
+            userName={displayName}
+            userEmail={displayEmail}
+            onRefresh={loadData}
+            onSeedDemo={handleSeedDemo}
+          />
+        )}
+
+        {/* ACTIVE TENANCY LOADED FROM SUPABASE */}
+        {!isLoading && tenancy && property && (
+          <>
+            {/* Welcome & Tenancy Contract Header */}
+            <div className="bg-gradient-to-r from-navy-900 via-navy-850 to-navy-900 text-white rounded-2xl p-6 sm:p-8 shadow-card relative overflow-hidden border border-navy-800">
+              <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-teal-500/5 blur-3xl pointer-events-none" />
+              
+              <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 mb-3">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-500/20 text-teal-300 text-xs font-semibold border border-teal-500/30">
+                      <Sparkles className="w-3 h-3 text-teal-400" />
+                      <span>Verified Tenancy &bull; Active Lease</span>
+                    </div>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold border border-emerald-500/40 uppercase tracking-wider">
+                      Database Connected
+                    </span>
+                  </div>
+
+                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white mb-2">
+                    Welcome back, {displayName}
+                  </h1>
+
+                  <p className="text-slate-300 text-xs sm:text-sm max-w-2xl leading-relaxed">
+                    Leased at <span className="font-semibold text-teal-300">{property.name} ({property.unit_number})</span>, {property.address}, {property.city} - {property.pincode}.
+                    Landlord: <span className="font-semibold text-white">{landlord?.full_name || 'Assigned Landlord'}</span>.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    onClick={() => setPaymentModalOpen(true)}
+                    className="px-4 py-2.5 bg-teal-500 hover:bg-teal-400 text-navy-950 font-bold text-xs rounded-xl shadow transition-all flex items-center gap-2"
+                  >
+                    <CreditCard className="w-4 h-4" />
+                    <span>Record Rent Payment</span>
+                  </button>
+                  <button
+                    onClick={() => setTicketModalOpen(true)}
+                    className="px-4 py-2.5 bg-navy-800 hover:bg-navy-700 text-white font-semibold text-xs rounded-xl border border-navy-700 transition-all flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4 text-teal-400" />
+                    <span>Submit Complaint</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Four Core Metric Cards (100% Derived from Database) */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-navy-800/80">
+                <div>
+                  <p className="text-[11px] text-slate-400 font-medium">Monthly Contract Rent</p>
+                  <p className="text-lg font-bold text-white mt-0.5">{formatINR(tenancy.rent_amount)}</p>
+                  <p className="text-[10px] text-teal-400">
+                    {currentRentPayment ? `${currentRentPayment.billing_period}: ${currentRentPayment.status.toUpperCase()}` : `Due day ${tenancy.due_day_of_month} of each month`}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] text-slate-400 font-medium">Security Deposit Vault</p>
+                  <p className="text-lg font-bold text-teal-300 mt-0.5">
+                    {formatINR(deposit ? deposit.deposit_amount - deposit.deductions_amount : property.security_deposit)}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    Status: <span className="capitalize font-semibold text-emerald-400">{deposit?.status || 'held'}</span>
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] text-slate-400 font-medium">Pending Utility Bills</p>
+                  <p className="text-lg font-bold text-white mt-0.5">{formatINR(totalPendingUtilities)}</p>
+                  <p className="text-[10px] text-slate-400">
+                    {utilityBills.filter(b => b.status === 'pending').length} unpaid bills
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] text-slate-400 font-medium">Maintenance Tickets</p>
+                  <p className="text-lg font-bold text-white mt-0.5">{activeTicketsCount} Active</p>
+                  <p className="text-[10px] text-slate-400">{tickets.length} total logged</p>
+                </div>
+              </div>
+            </div>
+
+            {/* Dashboard Navigation Tabs */}
+            <div className="flex border-b border-slate-200 dark:border-navy-800 overflow-x-auto space-x-2 scrollbar-none">
+              <button
+                onClick={() => setActiveTab('ledger')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'ledger'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Receipt className="w-4 h-4" />
+                <span>Rent Ledger ({rentPayments.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('utility')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'utility'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Zap className="w-4 h-4" />
+                <span>Utility Bills ({utilityBills.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('tickets')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'tickets'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Wrench className="w-4 h-4" />
+                <span>Maintenance Complaints ({tickets.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('documents')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'documents'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+                <span>Lease Documents ({documents.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('deposit')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'deposit'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Shield className="w-4 h-4" />
+                <span>Deposit Protection</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('activity')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'activity'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <Activity className="w-4 h-4" />
+                <span>Activity Trail ({activities.length})</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('profile')}
+                className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 whitespace-nowrap transition-colors ${
+                  activeTab === 'profile'
+                    ? 'border-teal-500 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <User className="w-4 h-4" />
+                <span>Account Profile</span>
+              </button>
+            </div>
+
+            {/* TAB 1: RENT LEDGER */}
+            {activeTab === 'ledger' && (
+              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-3">
+                  <div>
+                    <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>Official Tenancy Ledger</span>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                        {rentPayments.length} Records
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Real-time database records stamped with payment reference tokens
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Status filter */}
+                    <div className="flex bg-slate-100 dark:bg-navy-800 p-1 rounded-xl text-xs font-semibold">
+                      {(['all', 'paid', 'pending', 'overdue'] as const).map(filter => (
+                        <button
+                          key={filter}
+                          onClick={() => setLedgerFilter(filter)}
+                          className={`px-2.5 py-1 rounded-lg capitalize transition-colors ${
+                            ledgerFilter === filter
+                              ? 'bg-white dark:bg-navy-900 text-teal-600 dark:text-teal-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {filter}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      onClick={() => setPaymentModalOpen(true)}
+                      className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Record Payment</span>
+                    </button>
+                  </div>
+                </div>
+
+                {rentPayments.length === 0 ? (
+                  <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs">
+                    No rent payments recorded yet. Click "Record Payment" to add your first transaction.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                          <th className="py-3 px-4">Billing Period</th>
+                          <th className="py-3 px-4">Amount Due</th>
+                          <th className="py-3 px-4">Amount Paid</th>
+                          <th className="py-3 px-4">Due Date</th>
+                          <th className="py-3 px-4">Payment Method</th>
+                          <th className="py-3 px-4">Reference / UTR</th>
+                          <th className="py-3 px-4">Status</th>
+                          <th className="py-3 px-4 text-right">Receipt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-navy-800 text-slate-700 dark:text-slate-300">
+                        {rentPayments
+                          .filter(p => ledgerFilter === 'all' || p.status === ledgerFilter)
+                          .map((record) => (
+                            <tr key={record.id} className="hover:bg-slate-50/70 dark:hover:bg-navy-850/60 transition-colors">
+                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                {record.billing_period}
+                              </td>
+                              <td className="py-3.5 px-4 font-semibold">
+                                {formatINR(record.amount_due)}
+                              </td>
+                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                {formatINR(record.amount_paid)}
+                              </td>
+                              <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                                {formatDateIN(record.due_date)}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span className="inline-flex items-center gap-1">
+                                  {record.payment_method || 'UPI'}
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                {record.transaction_ref || '—'}
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                  record.status === 'paid'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                    : record.status === 'pending'
+                                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                    : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                                }`}>
+                                  {record.status === 'paid' ? <Check className="w-2.5 h-2.5" /> : <Clock className="w-2.5 h-2.5" />}
+                                  <span>{record.status}</span>
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-right">
+                                {record.receipt_number ? (
+                                  <button
+                                    onClick={() => onOpenReceipt({
+                                      month: record.billing_period,
+                                      rentAmount: record.amount_paid,
+                                      utilityAmount: 0,
+                                      total: record.amount_paid,
+                                      dueDate: record.due_date,
+                                      status: record.status === 'paid' ? 'Paid' : 'Upcoming',
+                                      receiptId: record.receipt_number || 'RSH-RECEIPT',
+                                      paymentMethod: record.payment_method || 'UPI',
+                                    })}
+                                    className="inline-flex items-center gap-1 text-teal-600 dark:text-teal-400 hover:underline font-bold text-xs"
+                                  >
+                                    <Receipt className="w-3.5 h-3.5" />
+                                    <span>{record.receipt_number}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={() => setPaymentModalOpen(true)}
+                                    className="text-xs font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                                  >
+                                    Pay Now
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: UTILITY BILLS */}
+            {activeTab === 'utility' && (
+              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">Metered Utility & Maintenance Invoices</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Electricity, municipal water, and society dues linked to your unit
+                    </p>
+                  </div>
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Pending Total: <span className="font-bold text-teal-600 dark:text-teal-400">{formatINR(totalPendingUtilities)}</span>
+                  </div>
+                </div>
+
+                {utilityBills.length === 0 ? (
+                  <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs">
+                    No utility bills logged yet for this tenancy.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-navy-800">
+                    {utilityBills.map((bill) => (
+                      <div key={bill.id} className="p-4 sm:p-5 flex items-center justify-between flex-wrap gap-4 hover:bg-slate-50/50 dark:hover:bg-navy-850/40 transition-colors">
+                        <div className="flex items-center gap-3.5">
+                          <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
+                            bill.utility_type === 'electricity'
+                              ? 'bg-amber-500/10 text-amber-500'
+                              : bill.utility_type === 'water'
+                              ? 'bg-blue-500/10 text-blue-500'
+                              : 'bg-teal-500/10 text-teal-500'
+                          }`}>
+                            <Zap className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-bold text-sm text-slate-900 dark:text-white capitalize">
+                                {bill.utility_type} Bill
+                              </h4>
+                              <span className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+                                ({bill.provider_name || 'Utility Board'})
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              Billing Cycle: {bill.billing_period} &bull; Due: {formatDateIN(bill.due_date)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-4">
+                          <div className="text-right">
+                            <p className="text-base font-bold text-slate-900 dark:text-white">
+                              {formatINR(bill.amount)}
+                            </p>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              bill.status === 'paid'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                            }`}>
+                              {bill.status}
+                            </span>
+                          </div>
+
+                          {bill.status !== 'paid' && (
+                            <button
+                              onClick={() => handlePayBill(bill)}
+                              className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl shadow-xs transition-colors"
+                            >
+                              Settle Bill
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 3: MAINTENANCE TICKETS */}
+            {activeTab === 'tickets' && (
+              <div className="space-y-4">
+                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-4 sm:p-5 flex items-center justify-between flex-wrap gap-3">
+                  <div>
+                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                      Maintenance Complaints & Repairs
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Report plumbing, electrical, and structural issues directly to property management
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex bg-slate-100 dark:bg-navy-800 p-1 rounded-xl text-xs font-semibold">
+                      {(['all', 'Reported', 'In Progress', 'Resolved'] as const).map(filter => (
+                        <button
+                          key={filter}
+                          onClick={() => setTicketFilter(filter)}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${
+                            ticketFilter === filter
+                              ? 'bg-white dark:bg-navy-900 text-teal-600 dark:text-teal-400 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {filter}
+                        </button>
+                      ))}
+                    </div>
+
+                    <button
+                      onClick={() => setTicketModalOpen(true)}
+                      className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Submit Complaint</span>
+                    </button>
+                  </div>
+                </div>
+
+                {tickets.length === 0 ? (
+                  <div className="bg-white dark:bg-navy-900 rounded-2xl p-12 text-center text-slate-500 dark:text-slate-400 text-xs border border-slate-200 dark:border-navy-800">
+                    No maintenance tickets reported. Your home is fully serviced!
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {tickets
+                      .filter(t => ticketFilter === 'all' || t.status === ticketFilter)
+                      .map((t) => (
+                        <div key={t.id} className="bg-white dark:bg-navy-900 rounded-2xl p-5 shadow-card border border-slate-200 dark:border-navy-800 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-xs font-bold text-teal-600 dark:text-teal-400">
+                              #{t.ticket_number}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                                t.priority === 'Urgent'
+                                  ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                                  : t.priority === 'High'
+                                  ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                                  : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300'
+                              }`}>
+                                {t.priority}
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                t.status === 'Resolved'
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                  : 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+                              }`}>
+                                {t.status}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div>
+                            <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                              {t.title}
+                            </h4>
+                            {t.description && (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
+                                {t.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="pt-2 border-t border-slate-100 dark:border-navy-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>Category: <strong>{t.category}</strong></span>
+                            <span>{t.estimated_resolution || 'Under review'}</span>
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 4: RENTAL DOCUMENTS */}
+            {activeTab === 'documents' && (
+              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">Vault Documents & Contracts</h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Registered rental agreement, digital receipts, and verified IDs
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setDocumentModalOpen(true)}
+                    className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Upload Document</span>
+                  </button>
+                </div>
+
+                {documents.length === 0 ? (
+                  <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs">
+                    No documents uploaded yet.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-navy-800">
+                    {documents.map((doc) => (
+                      <div key={doc.id} className="p-4 sm:p-5 flex items-center justify-between flex-wrap gap-4 hover:bg-slate-50/50 dark:hover:bg-navy-850/40 transition-colors">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+                            <FileText className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">
+                                {doc.name}
+                              </h4>
+                              {doc.is_verified && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded">
+                                  <Check className="w-2.5 h-2.5" />
+                                  <span>Verified</span>
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              Type: <span className="capitalize">{doc.document_type.replace(/_/g, ' ')}</span> &bull; {doc.file_size || '1.8 MB'} &bull; Uploaded {formatDateIN(doc.upload_date)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => onViewDocument({
+                            id: doc.id,
+                            name: doc.name,
+                            category: doc.document_type === 'lease_agreement' ? 'Lease Agreement' : 'Deposit Receipt',
+                            fileSize: doc.file_size || '2.0 MB',
+                            uploadDate: formatDateIN(doc.upload_date),
+                            parties: [displayName, landlord?.full_name || 'Landlord'],
+                            isVerified: doc.is_verified,
+                          })}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-1.5 transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-teal-500" />
+                          <span>View Document</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 5: DEPOSIT PROTECTION VAULT */}
+            {activeTab === 'deposit' && (
+              <div className="space-y-6">
+                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-6">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-xl bg-teal-500/20 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+                      <Shield className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                        Deposit Escrow Vault
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Tenancy Act compliant escrow custody with transparent deduction records
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-navy-800">
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-navy-950">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Initial Escrow Deposit</p>
+                      <p className="text-xl font-bold text-slate-900 dark:text-white mt-1">
+                        {formatINR(deposit?.deposit_amount || property.security_deposit)}
+                      </p>
+                      <p className="text-[10px] text-teal-500 mt-0.5">Government compliant lock-in</p>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-navy-950">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Deductions Recorded</p>
+                      <p className="text-xl font-bold text-rose-600 dark:text-rose-400 mt-1">
+                        {formatINR(deposit?.deductions_amount || 0)}
+                      </p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Zero arbitrary deductions</p>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-teal-50/50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60">
+                      <p className="text-xs text-teal-800 dark:text-teal-300">Protected Net Balance</p>
+                      <p className="text-xl font-bold text-teal-600 dark:text-teal-400 mt-1">
+                        {formatINR((deposit?.deposit_amount || property.security_deposit) - (deposit?.deductions_amount || 0))}
+                      </p>
+                      <p className="text-[10px] text-teal-700 dark:text-teal-300 mt-0.5">
+                        Ref: {deposit?.bank_guarantee_ref || 'HDFC-ESCROW-BLR-884129'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-6">
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white mb-2">
+                    Itemized Deductions & Return Ledger
+                  </h4>
+                  {(!deposit?.deduction_records || deposit.deduction_records.length === 0) ? (
+                    <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-navy-950 rounded-xl">
+                      <CheckCircle2 className="w-5 h-5 text-emerald-500 mx-auto mb-1.5" />
+                      <span>Zero deductions recorded. Your full deposit remains 100% intact and locked in escrow.</span>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-navy-800">
+                      {deposit.deduction_records.map((d, i) => (
+                        <div key={i} className="py-3 flex justify-between text-xs">
+                          <span className="font-medium text-slate-800 dark:text-slate-200">{d.reason}</span>
+                          <span className="font-bold text-rose-600">-{formatINR(d.amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 6: ACTIVITY LOGS & AUDIT TRAIL */}
+            {activeTab === 'activity' && (
+              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-6">
+                <div className="flex items-center gap-2 mb-4">
+                  <Activity className="w-5 h-5 text-teal-500" />
+                  <h3 className="font-bold text-sm text-slate-900 dark:text-white">
+                    Verified Rental Activity Trail
+                  </h3>
+                </div>
+
+                {activities.length === 0 ? (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    No activity recorded yet for your account.
+                  </p>
+                ) : (
+                  <div className="space-y-4">
+                    {activities.map((act) => (
+                      <div key={act.id} className="flex items-start gap-3 text-xs border-l-2 border-teal-500 pl-3 py-1">
+                        <div className="flex-1">
+                          <p className="font-bold text-slate-900 dark:text-white">{act.action}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {formatDateIN(act.created_at)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 7: ACCOUNT PROFILE */}
+            {activeTab === 'profile' && (
+              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-6 space-y-6">
+                <div>
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white mb-1">
+                    Tenant Account Profile
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Identity managed and verified with Supabase Row Level Security
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-2xl">
+                  <div className="p-4 bg-slate-50 dark:bg-navy-950 rounded-xl border border-slate-200 dark:border-navy-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Full Name</p>
+                    <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5">{displayName}</p>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 dark:bg-navy-950 rounded-xl border border-slate-200 dark:border-navy-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Registered Email</p>
+                    <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5">{displayEmail}</p>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 dark:bg-navy-950 rounded-xl border border-slate-200 dark:border-navy-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Account Role</p>
+                    <span className="inline-block mt-1 text-xs font-bold px-2 py-0.5 bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300 rounded uppercase">
+                      Tenant
+                    </span>
+                  </div>
+
+                  <div className="p-4 bg-slate-50 dark:bg-navy-950 rounded-xl border border-slate-200 dark:border-navy-800">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">User UUID</p>
+                    <p className="font-mono text-xs text-slate-700 dark:text-slate-300 mt-0.5 truncate">{user?.id}</p>
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-slate-200 dark:border-navy-800">
+                  <button
+                    onClick={() => {
+                      setNewName(displayName);
+                      setEditNameOpen(true);
+                    }}
+                    className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl shadow-xs transition-colors"
+                  >
+                    Edit Display Name
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+      </main>
+
+      {/* MODAL 1: RECORD PAYMENT */}
+      {dashboardData?.tenancy && (
+        <RecordPaymentModal
+          isOpen={paymentModalOpen}
+          onClose={() => setPaymentModalOpen(false)}
+          tenancyId={dashboardData.tenancy.id}
+          defaultAmount={dashboardData.tenancy.rent_amount}
+          defaultPeriod="October 2026"
+          onSubmit={handleRecordPayment}
+        />
+      )}
+
+      {/* MODAL 2: SUBMIT COMPLAINT */}
+      {dashboardData?.tenancy && (
+        <SubmitTicketModal
+          isOpen={ticketModalOpen}
+          onClose={() => setTicketModalOpen(false)}
+          tenancyId={dashboardData.tenancy.id}
+          unitLabel={`${property?.name || 'Unit'} - ${property?.unit_number || ''}`}
+          onSubmit={handleCreateTicket}
+        />
+      )}
+
+      {/* MODAL 3: UPLOAD DOCUMENT */}
+      {dashboardData?.tenancy && (
+        <UploadDocumentModal
+          isOpen={documentModalOpen}
+          onClose={() => setDocumentModalOpen(false)}
+          tenancyId={dashboardData.tenancy.id}
+          onSubmit={handleUploadDocument}
+        />
+      )}
+
+      {/* MODAL 4: EDIT NAME */}
+      {editNameOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/70 backdrop-blur-sm animate-fadeIn">
+          <div className="relative w-full max-w-md bg-white dark:bg-navy-900 rounded-2xl shadow-elevated border border-slate-200 dark:border-navy-800 overflow-hidden p-6">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white mb-2">Edit Display Name</h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+              Update your legal name displayed on rent receipts and lease agreements.
+            </p>
+            <form onSubmit={handleSaveName} className="space-y-4">
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                required
+                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-slate-900 dark:text-white font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditNameOpen(false)}
+                  className="px-3 py-1.5 text-xs text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingName}
+                  className="px-4 py-1.5 text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                >
+                  {isUpdatingName ? 'Saving...' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+};

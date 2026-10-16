@@ -1,0 +1,183 @@
+import type { UserProfile } from './index';
+
+export type PropertyType = '1BHK' | '2BHK' | '3BHK' | '4BHK+' | 'Studio' | 'Villa' | 'Commercial';
+
+export interface Property {
+  id: string;
+  landlord_id: string;
+  name: string;
+  unit_number: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  property_type: PropertyType;
+  monthly_rent: number;
+  security_deposit: number;
+  created_at?: string;
+  updated_at?: string;
+  landlord?: UserProfile;
+}
+
+export type TenancyStatus = 'active' | 'pending' | 'expired' | 'terminated';
+
+export interface Tenancy {
+  id: string;
+  property_id: string;
+  tenant_id: string;
+  landlord_id: string;
+  rent_amount: number;
+  start_date: string;
+  end_date?: string;
+  due_day_of_month: number;
+  status: TenancyStatus;
+  created_at?: string;
+  updated_at?: string;
+  property?: Property;
+  landlord?: UserProfile;
+  tenant?: UserProfile;
+}
+
+export type PaymentMethod = 
+  | 'UPI' 
+  | 'NetBanking' 
+  | 'Credit/Debit Card' 
+  | 'Cash' 
+  | 'Cheque' 
+  | 'Split UPI Settlement';
+
+export type PaymentStatus = 'paid' | 'pending' | 'overdue' | 'partially_paid';
+
+export interface RentPayment {
+  id: string;
+  tenancy_id: string;
+  billing_period: string;
+  amount_due: number;
+  amount_paid: number;
+  due_date: string;
+  payment_date?: string;
+  payment_method?: PaymentMethod;
+  transaction_ref?: string;
+  receipt_number?: string;
+  status: PaymentStatus;
+  notes?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type UtilityType = 'electricity' | 'water' | 'maintenance' | 'piped_gas' | 'internet' | 'other';
+export type UtilityStatus = 'paid' | 'pending' | 'overdue';
+
+export interface UtilityBill {
+  id: string;
+  tenancy_id: string;
+  utility_type: UtilityType;
+  provider_name?: string;
+  billing_period: string;
+  amount: number;
+  due_date: string;
+  status: UtilityStatus;
+  payment_date?: string;
+  payment_ref?: string;
+  created_at?: string;
+}
+
+export interface DepositDeduction {
+  reason: string;
+  amount: number;
+  date: string;
+}
+
+export type DepositStatus = 'held' | 'partially_returned' | 'fully_refunded' | 'disputed';
+
+export interface SecurityDeposit {
+  id: string;
+  tenancy_id: string;
+  deposit_amount: number;
+  amount_returned: number;
+  deductions_amount: number;
+  deduction_records: DepositDeduction[];
+  status: DepositStatus;
+  bank_guarantee_ref?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type DbDocumentType = 
+  | 'lease_agreement' 
+  | 'rent_receipt' 
+  | 'id_verification' 
+  | 'move_in_inspection' 
+  | 'utility_bill' 
+  | 'other';
+
+export interface DbRentalDocument {
+  id: string;
+  tenancy_id: string;
+  name: string;
+  document_type: DbDocumentType;
+  storage_path: string;
+  file_size?: string;
+  metadata?: Record<string, unknown>;
+  is_verified: boolean;
+  upload_date: string;
+}
+
+export type TicketCategory = 'Plumbing' | 'Electrical' | 'Appliance' | 'HVAC' | 'Structural' | 'General';
+export type TicketPriority = 'Low' | 'Medium' | 'High' | 'Urgent';
+export type TicketStatus = 'Reported' | 'In Progress' | 'Resolved';
+
+export interface DbMaintenanceTicket {
+  id: string;
+  tenancy_id: string;
+  ticket_number: string;
+  title: string;
+  description?: string;
+  category: TicketCategory;
+  priority: TicketPriority;
+  status: TicketStatus;
+  reported_date: string;
+  estimated_resolution?: string;
+  photos_count: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type NotificationType = 
+  | 'rent_due' 
+  | 'payment_received' 
+  | 'maintenance_update' 
+  | 'document_uploaded' 
+  | 'general';
+
+export interface NotificationItem {
+  id: string;
+  user_id: string;
+  title: string;
+  message: string;
+  notification_type: NotificationType;
+  read_status: boolean;
+  created_at: string;
+}
+
+export interface ActivityLog {
+  id: string;
+  user_id: string;
+  tenancy_id?: string;
+  action: string;
+  details?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TenantDashboardData {
+  tenancy: Tenancy | null;
+  property: Property | null;
+  landlord: UserProfile | null;
+  rentPayments: RentPayment[];
+  utilityBills: UtilityBill[];
+  securityDeposit: SecurityDeposit | null;
+  documents: DbRentalDocument[];
+  tickets: DbMaintenanceTicket[];
+  notifications: NotificationItem[];
+  activities: ActivityLog[];
+}

@@ -1,0 +1,722 @@
+-- ====================================================================
+-- RentShield Phase 3: Tenant Schema, Relations & Row Level Security
+-- Migration: 20261016_phase3_tenant_tables.sql
+-- ====================================================================
+
+-- 1. Extend profiles table with optional contact and address fields
+ALTER TABLE public.profiles 
+  ADD COLUMN IF NOT EXISTS phone TEXT,
+  ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+
+-- 2. Properties Table (Owned by Landlords)
+CREATE TABLE IF NOT EXISTS public.properties (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  landlord_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  unit_number TEXT NOT NULL,
+  address TEXT NOT NULL,
+  city TEXT NOT NULL DEFAULT 'Bengaluru',
+  state TEXT NOT NULL DEFAULT 'Karnataka',
+  pincode TEXT NOT NULL DEFAULT '560038',
+  property_type TEXT NOT NULL DEFAULT '2BHK' CHECK (property_type IN ('1BHK', '2BHK', '3BHK', '4BHK+', 'Studio', 'Villa', 'Commercial')),
+  monthly_rent NUMERIC(10, 2) NOT NULL CHECK (monthly_rent >= 0),
+  security_deposit NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (security_deposit >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 3. Tenancies Table (Tenant-Property Contract Relationship)
+CREATE TABLE IF NOT EXISTS public.tenancies (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  property_id UUID NOT NULL REFERENCES public.properties(id) ON DELETE CASCADE,
+  tenant_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  landlord_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  rent_amount NUMERIC(10, 2) NOT NULL CHECK (rent_amount > 0),
+  start_date DATE NOT NULL,
+  end_date DATE,
+  due_day_of_month INT NOT NULL DEFAULT 1 CHECK (due_day_of_month BETWEEN 1 AND 28),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'expired', 'terminated')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  UNIQUE(property_id, tenant_id, status)
+);
+
+-- 4. Rent Payments Table
+CREATE TABLE IF NOT EXISTS public.rent_payments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenancy_id UUID NOT NULL REFERENCES public.tenancies(id) ON DELETE CASCADE,
+  billing_period TEXT NOT NULL,
+  amount_due NUMERIC(10, 2) NOT NULL CHECK (amount_due >= 0),
+  amount_paid NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (amount_paid >= 0),
+  due_date DATE NOT NULL,
+  payment_date TIMESTAMPTZ,
+  payment_method TEXT CHECK (payment_method IN ('UPI', 'NetBanking', 'Credit/Debit Card', 'Cash', 'Cheque', 'Split UPI Settlement')),
+  transaction_ref TEXT,
+  receipt_number TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('paid', 'pending', 'overdue', 'partially_paid')),
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 5. Utility Bills Table
+CREATE TABLE IF NOT EXISTS public.utility_bills (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenancy_id UUID NOT NULL REFERENCES public.tenancies(id) ON DELETE CASCADE,
+  utility_type TEXT NOT NULL CHECK (utility_type IN ('electricity', 'water', 'maintenance', 'piped_gas', 'internet', 'other')),
+  provider_name TEXT,
+  billing_period TEXT NOT NULL,
+  amount NUMERIC(10, 2) NOT NULL CHECK (amount >= 0),
+  due_date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('paid', 'pending', 'overdue')),
+  payment_date TIMESTAMPTZ,
+  payment_ref TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 6. Security Deposits Table
+CREATE TABLE IF NOT EXISTS public.security_deposits (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenancy_id UUID NOT NULL REFERENCES public.tenancies(id) ON DELETE CASCADE UNIQUE,
+  deposit_amount NUMERIC(10, 2) NOT NULL CHECK (deposit_amount >= 0),
+  amount_returned NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (amount_returned >= 0),
+  deductions_amount NUMERIC(10, 2) NOT NULL DEFAULT 0 CHECK (deductions_amount >= 0),
+  deduction_records JSONB NOT NULL DEFAULT '[]'::jsonb,
+  status TEXT NOT NULL DEFAULT 'held' CHECK (status IN ('held', 'partially_returned', 'fully_refunded', 'disputed')),
+  bank_guarantee_ref TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 7. Rental Documents Table
+CREATE TABLE IF NOT EXISTS public.rental_documents (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenancy_id UUID NOT NULL REFERENCES public.tenancies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  document_type TEXT NOT NULL CHECK (document_type IN ('lease_agreement', 'rent_receipt', 'id_verification', 'move_in_inspection', 'utility_bill', 'other')),
+  storage_path TEXT NOT NULL,
+  file_size TEXT,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_verified BOOLEAN NOT NULL DEFAULT false,
+  upload_date TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 8. Maintenance Tickets (Complaints) Table
+CREATE TABLE IF NOT EXISTS public.maintenance_tickets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenancy_id UUID NOT NULL REFERENCES public.tenancies(id) ON DELETE CASCADE,
+  ticket_number TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  description TEXT,
+  category TEXT NOT NULL CHECK (category IN ('Plumbing', 'Electrical', 'Appliance', 'HVAC', 'Structural', 'General')),
+  priority TEXT NOT NULL DEFAULT 'Medium' CHECK (priority IN ('Low', 'Medium', 'High', 'Urgent')),
+  status TEXT NOT NULL DEFAULT 'Reported' CHECK (status IN ('Reported', 'In Progress', 'Resolved')),
+  reported_date TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  estimated_resolution TEXT,
+  photos_count INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 9. Notifications Table
+CREATE TABLE IF NOT EXISTS public.notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  notification_type TEXT NOT NULL DEFAULT 'general' CHECK (notification_type IN ('rent_due', 'payment_received', 'maintenance_update', 'document_uploaded', 'general')),
+  read_status BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 10. Activity Logs Table
+CREATE TABLE IF NOT EXISTS public.activity_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  tenancy_id UUID REFERENCES public.tenancies(id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- ====================================================================
+-- INDEXES FOR PERFORMANCE
+-- ====================================================================
+CREATE INDEX IF NOT EXISTS idx_properties_landlord ON public.properties(landlord_id);
+CREATE INDEX IF NOT EXISTS idx_tenancies_tenant ON public.tenancies(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_tenancies_landlord ON public.tenancies(landlord_id);
+CREATE INDEX IF NOT EXISTS idx_tenancies_property ON public.tenancies(property_id);
+CREATE INDEX IF NOT EXISTS idx_rent_payments_tenancy ON public.rent_payments(tenancy_id);
+CREATE INDEX IF NOT EXISTS idx_utility_bills_tenancy ON public.utility_bills(tenancy_id);
+CREATE INDEX IF NOT EXISTS idx_documents_tenancy ON public.rental_documents(tenancy_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_tenancy ON public.maintenance_tickets(tenancy_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON public.notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_user ON public.activity_logs(user_id);
+
+-- ====================================================================
+-- ROW LEVEL SECURITY (RLS) POLICIES
+-- ====================================================================
+
+-- 1. Enable RLS on all tables
+ALTER TABLE public.properties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenancies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rent_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.utility_bills ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.security_deposits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rental_documents ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.maintenance_tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
+
+-- 2. PROPERTIES POLICIES
+DROP POLICY IF EXISTS "Landlords manage their properties" ON public.properties;
+CREATE POLICY "Landlords manage their properties"
+  ON public.properties FOR ALL
+  USING (auth.uid() = landlord_id)
+  WITH CHECK (auth.uid() = landlord_id);
+
+DROP POLICY IF EXISTS "Tenants view their leased property" ON public.properties;
+CREATE POLICY "Tenants view their leased property"
+  ON public.properties FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.property_id = public.properties.id 
+      AND t.tenant_id = auth.uid()
+    )
+  );
+
+-- 3. TENANCIES POLICIES
+DROP POLICY IF EXISTS "Parties view their tenancy" ON public.tenancies;
+CREATE POLICY "Parties view their tenancy"
+  ON public.tenancies FOR SELECT
+  USING (auth.uid() = tenant_id OR auth.uid() = landlord_id);
+
+DROP POLICY IF EXISTS "Landlords insert tenancies" ON public.tenancies;
+CREATE POLICY "Landlords insert tenancies"
+  ON public.tenancies FOR INSERT
+  WITH CHECK (auth.uid() = landlord_id);
+
+DROP POLICY IF EXISTS "Tenants create self-tenancy in demo/onboarding" ON public.tenancies;
+CREATE POLICY "Tenants create self-tenancy in demo/onboarding"
+  ON public.tenancies FOR INSERT
+  WITH CHECK (auth.uid() = tenant_id);
+
+DROP POLICY IF EXISTS "Parties update their tenancy" ON public.tenancies;
+CREATE POLICY "Parties update their tenancy"
+  ON public.tenancies FOR UPDATE
+  USING (auth.uid() = tenant_id OR auth.uid() = landlord_id);
+
+-- 4. RENT PAYMENTS POLICIES
+DROP POLICY IF EXISTS "Tenancy parties view rent payments" ON public.rent_payments;
+CREATE POLICY "Tenancy parties view rent payments"
+  ON public.rent_payments FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.rent_payments.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties insert rent payments" ON public.rent_payments;
+CREATE POLICY "Tenancy parties insert rent payments"
+  ON public.rent_payments FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.rent_payments.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties update rent payments" ON public.rent_payments;
+CREATE POLICY "Tenancy parties update rent payments"
+  ON public.rent_payments FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.rent_payments.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+-- 5. UTILITY BILLS POLICIES
+DROP POLICY IF EXISTS "Tenancy parties view utility bills" ON public.utility_bills;
+CREATE POLICY "Tenancy parties view utility bills"
+  ON public.utility_bills FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.utility_bills.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties insert utility bills" ON public.utility_bills;
+CREATE POLICY "Tenancy parties insert utility bills"
+  ON public.utility_bills FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.utility_bills.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties update utility bills" ON public.utility_bills;
+CREATE POLICY "Tenancy parties update utility bills"
+  ON public.utility_bills FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.utility_bills.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+-- 6. SECURITY DEPOSITS POLICIES
+DROP POLICY IF EXISTS "Tenancy parties view security deposits" ON public.security_deposits;
+CREATE POLICY "Tenancy parties view security deposits"
+  ON public.security_deposits FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.security_deposits.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties manage security deposits" ON public.security_deposits;
+CREATE POLICY "Tenancy parties manage security deposits"
+  ON public.security_deposits FOR ALL
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.security_deposits.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+-- 7. RENTAL DOCUMENTS POLICIES
+DROP POLICY IF EXISTS "Tenancy parties view documents" ON public.rental_documents;
+CREATE POLICY "Tenancy parties view documents"
+  ON public.rental_documents FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.rental_documents.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties insert documents" ON public.rental_documents;
+CREATE POLICY "Tenancy parties insert documents"
+  ON public.rental_documents FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.rental_documents.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+-- 8. MAINTENANCE TICKETS POLICIES
+DROP POLICY IF EXISTS "Tenancy parties view maintenance tickets" ON public.maintenance_tickets;
+CREATE POLICY "Tenancy parties view maintenance tickets"
+  ON public.maintenance_tickets FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.maintenance_tickets.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties insert maintenance tickets" ON public.maintenance_tickets;
+CREATE POLICY "Tenancy parties insert maintenance tickets"
+  ON public.maintenance_tickets FOR INSERT
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.maintenance_tickets.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Tenancy parties update maintenance tickets" ON public.maintenance_tickets;
+CREATE POLICY "Tenancy parties update maintenance tickets"
+  ON public.maintenance_tickets FOR UPDATE
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.maintenance_tickets.tenancy_id 
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
+
+-- 9. NOTIFICATIONS POLICIES
+DROP POLICY IF EXISTS "Users view own notifications" ON public.notifications;
+CREATE POLICY "Users view own notifications"
+  ON public.notifications FOR SELECT
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users update own notifications" ON public.notifications;
+CREATE POLICY "Users update own notifications"
+  ON public.notifications FOR UPDATE
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "System/Users insert notifications" ON public.notifications;
+CREATE POLICY "System/Users insert notifications"
+  ON public.notifications FOR INSERT
+  WITH CHECK (true);
+
+-- 10. ACTIVITY LOGS POLICIES
+DROP POLICY IF EXISTS "Users view own activity logs" ON public.activity_logs;
+CREATE POLICY "Users view own activity logs"
+  ON public.activity_logs FOR SELECT
+  USING (auth.uid() = user_id);
+
+DROP POLICY IF EXISTS "Users insert own activity logs" ON public.activity_logs;
+CREATE POLICY "Users insert own activity logs"
+  ON public.activity_logs FOR INSERT
+  WITH CHECK (auth.uid() = user_id);
+
+-- Enable Realtime (optional but beneficial for live updates)
+DO $$
+BEGIN
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.rent_payments;
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.maintenance_tickets;
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+END $$;
+
+-- ====================================================================
+-- 11. SECURITY DEFINER FUNCTION FOR 1-CLICK DEMO TENANCY SEEDING
+-- ====================================================================
+CREATE OR REPLACE FUNCTION public.seed_demo_tenancy_for_user(target_tenant_id UUID DEFAULT auth.uid())
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_tenant_id UUID;
+  v_landlord_id UUID;
+  v_prop_id UUID;
+  v_tenancy_id UUID;
+BEGIN
+  v_tenant_id := COALESCE(target_tenant_id, auth.uid());
+  IF v_tenant_id IS NULL THEN
+    RAISE EXCEPTION 'User not authenticated';
+  END IF;
+
+  -- 1. Check if tenancy already exists
+  SELECT id INTO v_tenancy_id 
+  FROM public.tenancies 
+  WHERE tenant_id = v_tenant_id AND status = 'active' 
+  LIMIT 1;
+
+  IF v_tenancy_id IS NOT NULL THEN
+    RETURN jsonb_build_object('success', true, 'tenancy_id', v_tenancy_id, 'message', 'Active tenancy already exists');
+  END IF;
+
+  -- 2. Find or create a demo Landlord profile
+  SELECT id INTO v_landlord_id 
+  FROM public.profiles 
+  WHERE role = 'landlord' 
+  LIMIT 1;
+
+  IF v_landlord_id IS NULL THEN
+    v_landlord_id := '11111111-1111-4111-a111-111111111111';
+    INSERT INTO public.profiles (id, full_name, email, role, phone, created_at, updated_at)
+    VALUES (
+      v_landlord_id,
+      'Marcus Vance (Oakwood Properties)',
+      'marcus.vance@rentshield.com',
+      'landlord',
+      '+91 98201 55678',
+      NOW(),
+      NOW()
+    )
+    ON CONFLICT (id) DO UPDATE
+    SET role = 'landlord';
+  END IF;
+
+  -- 3. Find or create Property for this Landlord
+  SELECT id INTO v_prop_id 
+  FROM public.properties 
+  WHERE landlord_id = v_landlord_id 
+  LIMIT 1;
+
+  IF v_prop_id IS NULL THEN
+    INSERT INTO public.properties (
+      landlord_id,
+      name,
+      unit_number,
+      address,
+      city,
+      state,
+      pincode,
+      property_type,
+      monthly_rent,
+      security_deposit
+    )
+    VALUES (
+      v_landlord_id,
+      'Oakwood Manor Luxury Apartments',
+      'Apt 4B - 4th Floor',
+      '14/2 12th Main Rd, HAL 2nd Stage, Indiranagar',
+      'Bengaluru',
+      'Karnataka',
+      '560038',
+      '2BHK',
+      24500.00,
+      150000.00
+    )
+    RETURNING id INTO v_prop_id;
+  END IF;
+
+  -- 4. Create the Tenancy contract
+  INSERT INTO public.tenancies (
+    property_id,
+    tenant_id,
+    landlord_id,
+    rent_amount,
+    start_date,
+    end_date,
+    due_day_of_month,
+    status
+  )
+  VALUES (
+    v_prop_id,
+    v_tenant_id,
+    v_landlord_id,
+    24500.00,
+    '2026-01-01',
+    '2026-12-31',
+    5,
+    'active'
+  )
+  RETURNING id INTO v_tenancy_id;
+
+  -- 5. Create Sample Rent Payments
+  INSERT INTO public.rent_payments (
+    tenancy_id,
+    billing_period,
+    amount_due,
+    amount_paid,
+    due_date,
+    payment_date,
+    payment_method,
+    transaction_ref,
+    receipt_number,
+    status,
+    notes
+  )
+  VALUES 
+  (
+    v_tenancy_id,
+    'October 2026',
+    24500.00,
+    24500.00,
+    '2026-10-05',
+    NOW() - INTERVAL '10 days',
+    'UPI',
+    'UPI-98421039824',
+    'RSH-INR-2026-10-01',
+    'paid',
+    'Timely payment via PhonePe AutoPay'
+  ),
+  (
+    v_tenancy_id,
+    'November 2026',
+    24500.00,
+    0.00,
+    '2026-11-05',
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    'pending',
+    'Upcoming billing cycle'
+  );
+
+  -- 6. Create Sample Utility Bills
+  INSERT INTO public.utility_bills (
+    tenancy_id,
+    utility_type,
+    provider_name,
+    billing_period,
+    amount,
+    due_date,
+    status,
+    payment_date,
+    payment_ref
+  )
+  VALUES
+  (
+    v_tenancy_id,
+    'electricity',
+    'BESCOM Bengaluru',
+    'September 2026',
+    1850.00,
+    CURRENT_DATE + INTERVAL '5 days',
+    'pending',
+    NULL,
+    NULL
+  ),
+  (
+    v_tenancy_id,
+    'water',
+    'BWSSB Indiranagar',
+    'September 2026',
+    420.00,
+    CURRENT_DATE - INTERVAL '2 days',
+    'paid',
+    NOW() - INTERVAL '3 days',
+    'BWSSB-PAY-7729'
+  ),
+  (
+    v_tenancy_id,
+    'maintenance',
+    'Oakwood OA Association',
+    'October 2026',
+    2500.00,
+    CURRENT_DATE + INTERVAL '10 days',
+    'pending',
+    NULL,
+    NULL
+  );
+
+  -- 7. Create Sample Security Deposit
+  INSERT INTO public.security_deposits (
+    tenancy_id,
+    deposit_amount,
+    amount_returned,
+    deductions_amount,
+    deduction_records,
+    status,
+    bank_guarantee_ref
+  )
+  VALUES (
+    v_tenancy_id,
+    150000.00,
+    0.00,
+    0.00,
+    '[]'::jsonb,
+    'held',
+    'HDFC-ESCROW-BLR-884129'
+  )
+  ON CONFLICT (tenancy_id) DO NOTHING;
+
+  -- 8. Create Sample Rental Documents
+  INSERT INTO public.rental_documents (
+    tenancy_id,
+    name,
+    document_type,
+    storage_path,
+    file_size,
+    is_verified
+  )
+  VALUES
+  (
+    v_tenancy_id,
+    'Registered Lease Agreement (11 Months)',
+    'lease_agreement',
+    'documents/lease_agreement_2026.pdf',
+    '3.4 MB',
+    true
+  ),
+  (
+    v_tenancy_id,
+    'October 2026 Digital Rent Receipt',
+    'rent_receipt',
+    'documents/receipt_oct_2026.pdf',
+    '412 KB',
+    true
+  ),
+  (
+    v_tenancy_id,
+    'Move-in Video & Photographic Inspection',
+    'move_in_inspection',
+    'documents/inspection_report.pdf',
+    '12.8 MB',
+    true
+  );
+
+  -- 9. Create Sample Maintenance Tickets
+  INSERT INTO public.maintenance_tickets (
+    tenancy_id,
+    ticket_number,
+    title,
+    description,
+    category,
+    priority,
+    status,
+    estimated_resolution,
+    photos_count
+  )
+  VALUES
+  (
+    v_tenancy_id,
+    'TICK-8041',
+    'Master Bathroom Mixer Tap Pressure Drop',
+    'Low water flow from the thermostatic mixer shower valve.',
+    'Plumbing',
+    'Medium',
+    'In Progress',
+    'Technician visit scheduled today at 4:30 PM',
+    2
+  ),
+  (
+    v_tenancy_id,
+    'TICK-7910',
+    'Balcony Weatherproof Power Socket Replacement',
+    'Outdoor socket tripping during heavy monsoon rains.',
+    'Electrical',
+    'High',
+    'Resolved',
+    'Waterproof IP66 enclosure installed',
+    1
+  );
+
+  -- 10. Create Sample Activity Logs & Notification
+  INSERT INTO public.activity_logs (user_id, tenancy_id, action, details)
+  VALUES
+  (
+    v_tenant_id,
+    v_tenancy_id,
+    'Tenancy Initialized & Verified',
+    jsonb_build_object('property', 'Oakwood Manor Apt 4B', 'rent', 24500)
+  ),
+  (
+    v_tenant_id,
+    v_tenancy_id,
+    'October Rent Paid',
+    jsonb_build_object('amount', 24500, 'method', 'UPI')
+  );
+
+  INSERT INTO public.notifications (user_id, title, message, notification_type)
+  VALUES (
+    v_tenant_id,
+    'Welcome to RentShield Hub',
+    'Your tenancy for Oakwood Manor Luxury Apartments (Apt 4B - 4th Floor) is active.',
+    'general'
+  );
+
+  RETURN jsonb_build_object('success', true, 'tenancy_id', v_tenancy_id);
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.seed_demo_tenancy_for_user(UUID) TO authenticated;
+
+
