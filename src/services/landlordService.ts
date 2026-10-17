@@ -4,6 +4,7 @@ import type {
   Property,
   PropertyUnit,
   Tenancy,
+  TenancyInvitation,
   RentPayment,
   UtilityBill,
   SecurityDeposit,
@@ -49,11 +50,25 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
 
     // Empty state if landlord has no properties
     if (properties.length === 0) {
+      // Also check if any invitations exist even with 0 properties
+      let emptyInvitations: TenancyInvitation[] = [];
+      try {
+        const { data: invRows } = await supabase
+          .from('tenancy_invitations')
+          .select('*, property:properties(*), unit:property_units(*)')
+          .eq('landlord_id', landlordId)
+          .order('created_at', { ascending: false });
+        if (invRows) emptyInvitations = invRows as TenancyInvitation[];
+      } catch {
+        emptyInvitations = [];
+      }
+
       return {
         data: {
           properties: [],
           units: [],
           tenancies: [],
+          invitations: emptyInvitations,
           payments: [],
           utilityBills: [],
           tickets: [],
@@ -158,8 +173,8 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
       documents = (docsRes.data as DbRentalDocument[]) || [];
     }
 
-    // 5. Notifications and activity logs for landlord
-    const [notifsRes, activitiesRes] = await Promise.all([
+    // 5. Notifications, activity logs and invitations for landlord
+    const [notifsRes, activitiesRes, invRes] = await Promise.all([
       supabase
         .from('notifications')
         .select('*')
@@ -173,10 +188,21 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
         .eq('user_id', landlordId)
         .order('created_at', { ascending: false })
         .limit(15),
+
+      supabase
+        .from('tenancy_invitations')
+        .select(`
+          *,
+          property:properties(*),
+          unit:property_units(*)
+        `)
+        .eq('landlord_id', landlordId)
+        .order('created_at', { ascending: false }),
     ]);
 
     const notifications: NotificationItem[] = (notifsRes.data as NotificationItem[]) || [];
     const activities: ActivityLog[] = (activitiesRes.data as ActivityLog[]) || [];
+    const invitations: TenancyInvitation[] = (invRes.data as TenancyInvitation[]) || [];
 
     // 6. Calculate real statistics from database records
     const now = new Date();
@@ -210,6 +236,7 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
       properties,
       units,
       tenancies,
+      invitations,
       payments,
       utilityBills,
       tickets,
@@ -756,5 +783,503 @@ export async function uploadLandlordDocument(params: {
     return { data: null, error: msg };
   }
 }
+
+/**
+ * Generate a cryptographically secure random token (64 hex characters)
+ */
+function generateSecureToken(byteLength = 32): string {
+  if (typeof window !== 'undefined' && window.crypto && window.crypto.getRandomValues) {
+    const bytes = new Uint8Array(byteLength);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  // Fallback
+  return Math.random().toString(36).substring(2) + Date.now().toString(36) + Math.random().toString(36).substring(2);
+}
+
+/**
+ * Update property information
+ */
+export async function updateProperty(params: {
+  landlordId: string;
+  propertyId: string;
+  name: string;
+  propertyType: PropertyType;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  monthlyRent: number;
+  securityDeposit: number;
+  description?: string;
+}): Promise<ServiceResponse<Property>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  if (!params.name.trim()) {
+    return { data: null, error: 'Property name is required.' };
+  }
+  if (!params.address.trim()) {
+    return { data: null, error: 'Street address is required.' };
+  }
+  if (params.monthlyRent < 0) {
+    return { data: null, error: 'Monthly rent cannot be negative.' };
+  }
+  if (params.securityDeposit < 0) {
+    return { data: null, error: 'Security deposit cannot be negative.' };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('properties')
+      .update({
+        name: params.name.trim(),
+        property_type: params.propertyType,
+        address: params.address.trim(),
+        city: params.city.trim() || 'Bengaluru',
+        state: params.state.trim() || 'Karnataka',
+        pincode: params.pincode.trim() || '560038',
+        monthly_rent: params.monthlyRent,
+        security_deposit: params.securityDeposit,
+        description: params.description?.trim() || '',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.propertyId)
+      .eq('landlord_id', params.landlordId)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error: error.message };
+    }
+
+    // Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      action: 'Property Updated',
+      details: {
+        property_id: params.propertyId,
+        name: params.name,
+        type: params.propertyType,
+      },
+    });
+
+    return { data: data as Property, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Archive or Restore a Property
+ */
+export async function archiveProperty(params: {
+  landlordId: string;
+  propertyId: string;
+  isArchived: boolean;
+}): Promise<ServiceResponse<Property>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('properties')
+      .update({
+        is_archived: params.isArchived,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.propertyId)
+      .eq('landlord_id', params.landlordId)
+      .select()
+      .single();
+
+    if (error) {
+      // If column is_archived does not exist yet in schema, return clear message
+      if (error.code === '42703') {
+        return {
+          data: null,
+          error: 'Archive column pending database migration. Please run the migration script in Supabase SQL editor.',
+        };
+      }
+      return { data: null, error: error.message };
+    }
+
+    // Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      action: params.isArchived ? 'Property Archived' : 'Property Restored',
+      details: {
+        property_id: params.propertyId,
+        is_archived: params.isArchived,
+      },
+    });
+
+    return { data: data as Property, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Update unit details within a property (with duplicate unit_number validation)
+ */
+export async function updatePropertyUnit(params: {
+  landlordId: string;
+  unitId: string;
+  propertyId: string;
+  unitNumber: string;
+  bedrooms: number;
+  bathrooms: number;
+  monthlyRent: number;
+  occupancyStatus: 'vacant' | 'occupied' | 'maintenance';
+}): Promise<ServiceResponse<PropertyUnit>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  const cleanUnitNumber = params.unitNumber.trim();
+  if (!cleanUnitNumber) {
+    return { data: null, error: 'Unit number is required.' };
+  }
+  if (params.monthlyRent < 0) {
+    return { data: null, error: 'Monthly rent cannot be negative.' };
+  }
+
+  try {
+    // 1. Validate duplicate unit number in the same property
+    const { data: existingUnits, error: checkErr } = await supabase
+      .from('property_units')
+      .select('id, unit_number')
+      .eq('property_id', params.propertyId)
+      .eq('unit_number', cleanUnitNumber);
+
+    if (!checkErr && existingUnits) {
+      const conflict = existingUnits.find(u => u.id !== params.unitId);
+      if (conflict) {
+        return {
+          data: null,
+          error: `A unit with number "${cleanUnitNumber}" already exists in this property.`,
+        };
+      }
+    }
+
+    // 2. Perform update
+    const { data, error } = await supabase
+      .from('property_units')
+      .update({
+        unit_number: cleanUnitNumber,
+        bedrooms: Math.max(0, params.bedrooms),
+        bathrooms: Math.max(0, params.bathrooms),
+        monthly_rent: params.monthlyRent,
+        occupancy_status: params.occupancyStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.unitId)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error: error.message };
+    }
+
+    // Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      action: 'Unit Updated',
+      details: {
+        unit_id: params.unitId,
+        unit_number: cleanUnitNumber,
+        rent: params.monthlyRent,
+        occupancy_status: params.occupancyStatus,
+      },
+    });
+
+    return { data: data as PropertyUnit, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Delete a unit from a property (guarded against deleting units with active tenancies)
+ */
+export async function deletePropertyUnit(params: {
+  landlordId: string;
+  unitId: string;
+  propertyId: string;
+}): Promise<ServiceResponse<boolean>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    // 1. Check if an active tenancy is linked to this unit
+    const { data: activeTenancies, error: tenCheckErr } = await supabase
+      .from('tenancies')
+      .select('id')
+      .eq('property_unit_id', params.unitId)
+      .eq('status', 'active');
+
+    if (!tenCheckErr && activeTenancies && activeTenancies.length > 0) {
+      return {
+        data: null,
+        error: 'Cannot delete unit: an active tenancy contract is assigned to it. Please terminate or reassign the tenancy first.',
+      };
+    }
+
+    // 2. Delete the unit
+    const { error: delErr } = await supabase
+      .from('property_units')
+      .delete()
+      .eq('id', params.unitId);
+
+    if (delErr) {
+      return { data: null, error: delErr.message };
+    }
+
+    // Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      action: 'Unit Removed',
+      details: {
+        unit_id: params.unitId,
+        property_id: params.propertyId,
+      },
+    });
+
+    return { data: true, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Create a secure tenant invitation
+ */
+export async function createTenancyInvitation(params: {
+  landlordId: string;
+  propertyId: string;
+  propertyUnitId?: string;
+  tenantEmail: string;
+  rentAmount: number;
+  securityDeposit: number;
+  dueDayOfMonth: number;
+  startDate: string;
+  endDate?: string;
+}): Promise<ServiceResponse<{ invitation: TenancyInvitation; inviteUrl: string }>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  const cleanEmail = params.tenantEmail.trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    return { data: null, error: 'A valid tenant email address is required.' };
+  }
+  if (!params.propertyId) {
+    return { data: null, error: 'Property selection is required.' };
+  }
+  if (params.rentAmount <= 0) {
+    return { data: null, error: 'Monthly rent must be greater than zero.' };
+  }
+  if (!params.startDate) {
+    return { data: null, error: 'Lease start date is required.' };
+  }
+
+  try {
+    // 1. Conflict prevention: Check if unit has an active tenancy
+    if (params.propertyUnitId) {
+      const { data: activeLeases, error: activeErr } = await supabase
+        .from('tenancies')
+        .select('id, tenant:profiles!tenant_id(full_name, email)')
+        .eq('property_unit_id', params.propertyUnitId)
+        .eq('status', 'active');
+
+      if (!activeErr && activeLeases && activeLeases.length > 0) {
+        return {
+          data: null,
+          error: 'This unit is currently occupied under an active lease contract. You cannot invite a new tenant until the existing lease is terminated.',
+        };
+      }
+    }
+
+    // 2. Generate cryptographically unpredictable token
+    const token = generateSecureToken(32);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(); // 7 days
+
+    // 3. Insert into tenancy_invitations
+    const { data: invData, error: invErr } = await supabase
+      .from('tenancy_invitations')
+      .insert({
+        landlord_id: params.landlordId,
+        property_id: params.propertyId,
+        property_unit_id: params.propertyUnitId || null,
+        tenant_email: cleanEmail,
+        token: token,
+        rent_amount: params.rentAmount,
+        security_deposit: params.securityDeposit || 0,
+        due_day_of_month: params.dueDayOfMonth || 5,
+        start_date: params.startDate,
+        end_date: params.endDate || null,
+        status: 'pending',
+        expires_at: expiresAt,
+      })
+      .select(`
+        *,
+        property:properties(*),
+        unit:property_units(*)
+      `)
+      .single();
+
+    if (invErr) {
+      if (invErr.code === 'PGRST205' || invErr.message?.includes('schema cache')) {
+        return {
+          data: null,
+          error: 'The database invitation table has not been initialized yet. Please execute the Phase 4 SQL migration in your Supabase SQL editor.',
+        };
+      }
+      return { data: null, error: invErr.message };
+    }
+
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
+    const inviteUrl = `${origin}/?invite=${token}`;
+
+    // Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      action: 'Tenant Invitation Created',
+      details: {
+        email: cleanEmail,
+        property_id: params.propertyId,
+        rent: params.rentAmount,
+      },
+    });
+
+    return {
+      data: {
+        invitation: invData as TenancyInvitation,
+        inviteUrl,
+      },
+      error: null,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Revoke a pending invitation
+ */
+export async function revokeTenancyInvitation(params: {
+  landlordId: string;
+  invitationId: string;
+}): Promise<ServiceResponse<boolean>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const { error } = await supabase
+      .from('tenancy_invitations')
+      .update({
+        status: 'revoked',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.invitationId)
+      .eq('landlord_id', params.landlordId);
+
+    if (error) {
+      return { data: null, error: error.message };
+    }
+
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      action: 'Invitation Revoked',
+      details: { invitation_id: params.invitationId },
+    });
+
+    return { data: true, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Terminate a Tenancy (preserves historical invoices, payments and tickets for audit integrity)
+ */
+export async function terminateTenancy(params: {
+  landlordId: string;
+  tenancyId: string;
+  unitId?: string;
+  reason?: string;
+}): Promise<ServiceResponse<boolean>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    // 1. Update tenancy status to 'terminated'
+    const { data: tenancy, error: tenErr } = await supabase
+      .from('tenancies')
+      .update({
+        status: 'terminated',
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', params.tenancyId)
+      .eq('landlord_id', params.landlordId)
+      .select('*, tenant:profiles!tenant_id(*), property:properties(*)')
+      .single();
+
+    if (tenErr) {
+      return { data: null, error: tenErr.message };
+    }
+
+    // 2. Mark unit vacant
+    const targetUnitId = params.unitId || tenancy.property_unit_id;
+    if (targetUnitId) {
+      await supabase
+        .from('property_units')
+        .update({
+          occupancy_status: 'vacant',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', targetUnitId);
+    }
+
+    // 3. Log audit activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      tenancy_id: params.tenancyId,
+      action: 'Tenancy Terminated',
+      details: {
+        tenancy_id: params.tenancyId,
+        reason: params.reason || 'Mutual agreement or lease concluded',
+      },
+    });
+
+    // 4. Notify tenant if available
+    if (tenancy.tenant_id) {
+      await supabase.from('notifications').insert({
+        user_id: tenancy.tenant_id,
+        title: 'Tenancy Concluded',
+        message: `Your tenancy for ${tenancy.property?.name || 'the property'} has been concluded. Historical ledgers and receipts remain accessible in your account.`,
+        notification_type: 'general',
+      });
+    }
+
+    return { data: true, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
 
 

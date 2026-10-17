@@ -19,6 +19,7 @@ import { TenantDashboard } from './components/dashboard/TenantDashboard';
 import { LandlordDashboard } from './components/dashboard/LandlordDashboard';
 import { AuthRequired } from './components/dashboard/AuthRequired';
 import { UnauthorizedRole } from './components/dashboard/UnauthorizedRole';
+import { AcceptInvitationView } from './components/dashboard/AcceptInvitationView';
 import { DocumentViewerModal } from './components/DocumentViewerModal';
 import { LegalModal } from './components/LegalModal';
 import { SupabaseConfigBanner } from './components/SupabaseConfigBanner';
@@ -48,7 +49,7 @@ function AppContent() {
 
   // Auth context & routing
   const { user, role, signOut, isRecoveryMode, clearRecoveryMode } = useAuth();
-  const { currentRoute, navigate } = useNavigation();
+  const { currentRoute, navigate, invitationToken } = useNavigation();
 
   // Modal states
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -143,6 +144,52 @@ function AppContent() {
           onCancel={() => {
             clearRecoveryMode();
             navigate('/');
+          }}
+        />
+      </div>
+    );
+  }
+
+  // ROUTE 1.5: INVITATION ACCEPTANCE (/invite or ?invite= or #invite/)
+  if (currentRoute === '/invite' || invitationToken) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-navy-950 text-slate-800 dark:text-slate-100 font-sans transition-colors duration-200 flex flex-col">
+        <SupabaseConfigBanner />
+        <Navbar 
+          onOpenLogin={handleOpenLogin} 
+          onOpenSignup={handleOpenSignup}
+          onGoToDashboard={handleGoToDashboard}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+        <main className="flex-1 pt-20">
+          <AcceptInvitationView
+            token={invitationToken}
+            onOpenLogin={() => handleOpenLogin('tenant')}
+            onOpenSignup={() => handleOpenSignup('tenant')}
+            onAcceptSuccess={() => {
+              navigate('/dashboard/tenant');
+            }}
+            onGoHome={() => navigate('/')}
+          />
+        </main>
+        <AuthModal
+          key={`invite-auth-${authMode}-${authModalOpen}`}
+          isOpen={authModalOpen}
+          initialMode={authMode}
+          initialRole={authRole}
+          onClose={() => setAuthModalOpen(false)}
+          onSuccess={handleAuthSuccess}
+          onOpenForgotPassword={handleOpenForgotPassword}
+        />
+        <ForgotPasswordModal
+          isOpen={forgotPasswordOpen}
+          initialEmail={forgotPasswordEmail}
+          onClose={() => setForgotPasswordOpen(false)}
+          onBackToLogin={() => {
+            setForgotPasswordOpen(false);
+            setAuthMode('login');
+            setAuthModalOpen(true);
           }}
         />
       </div>

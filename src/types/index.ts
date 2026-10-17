@@ -90,7 +90,7 @@ export interface UserProfile {
 
 export type AuthMode = 'login' | 'signup' | 'forgot-password' | 'reset-password';
 
-export type RoutePath = '/' | '/dashboard/tenant' | '/dashboard/landlord' | '/reset-password';
+export type RoutePath = '/' | '/dashboard/tenant' | '/dashboard/landlord' | '/reset-password' | '/invite';
 
 export * from './database';
 

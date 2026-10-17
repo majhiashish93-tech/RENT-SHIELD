@@ -1,6 +1,24 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { RoutePath } from '../types';
 
+export function getInvitationTokenFromUrl(): string | null {
+  // 1. Check query parameter ?invite=TOKEN
+  const searchParams = new URLSearchParams(window.location.search);
+  const queryInvite = searchParams.get('invite');
+  if (queryInvite && queryInvite.trim()) return queryInvite.trim();
+
+  // 2. Check hash #invite/TOKEN or #invite?token=TOKEN
+  const hash = window.location.hash.replace(/^#/, '');
+  const hashMatch = hash.match(/^invite(?:\/|\?token=)([^/?&#]+)/);
+  if (hashMatch && hashMatch[1]) return hashMatch[1].trim();
+
+  // 3. Check path /invite/TOKEN
+  const pathMatch = window.location.pathname.match(/^\/invite\/([^/?&#]+)/);
+  if (pathMatch && pathMatch[1]) return pathMatch[1].trim();
+
+  return null;
+}
+
 export function normalizeRoute(path: string): RoutePath {
   // Check hash first (useful in Vite SPA environments without server-side catchall)
   const hash = window.location.hash.replace(/^#/, '');
@@ -14,10 +32,14 @@ export function normalizeRoute(path: string): RoutePath {
   if (hash === 'reset-password' || path === '/reset-password' || hash.includes('type=recovery')) {
     return '/reset-password';
   }
+  if (hash.startsWith('invite') || path.startsWith('/invite') || window.location.search.includes('invite=')) {
+    return '/invite';
+  }
   
   if (path.startsWith('/dashboard/tenant')) return '/dashboard/tenant';
   if (path.startsWith('/dashboard/landlord')) return '/dashboard/landlord';
   if (path.startsWith('/reset-password')) return '/reset-password';
+  if (path.startsWith('/invite')) return '/invite';
 
   return '/';
 }
@@ -57,5 +79,6 @@ export function useNavigation() {
   return {
     currentRoute,
     navigate,
+    invitationToken: getInvitationTokenFromUrl(),
   };
 }

@@ -30,6 +30,7 @@ export interface Property {
   monthly_rent?: number;
   security_deposit?: number;
   description?: string;
+  is_archived?: boolean;
   created_at?: string;
   updated_at?: string;
   landlord?: UserProfile;
@@ -212,10 +213,37 @@ export interface LandlordStats {
   activeTicketsCount: number;
 }
 
+export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
+
+export interface TenancyInvitation {
+  id: string;
+  landlord_id: string;
+  property_id: string;
+  property_unit_id?: string;
+  tenant_email: string;
+  token: string;
+  token_hash?: string;
+  rent_amount: number;
+  security_deposit: number;
+  due_day_of_month: number;
+  start_date: string;
+  end_date?: string;
+  status: InvitationStatus;
+  expires_at: string;
+  accepted_at?: string;
+  accepted_by?: string;
+  created_at: string;
+  updated_at?: string;
+  property?: Property;
+  unit?: PropertyUnit;
+  landlord?: UserProfile;
+}
+
 export interface LandlordDashboardData {
   properties: Property[];
   units: PropertyUnit[];
   tenancies: Tenancy[];
+  invitations: TenancyInvitation[];
   payments: RentPayment[];
   utilityBills: UtilityBill[];
   tickets: DbMaintenanceTicket[];
@@ -224,4 +252,5 @@ export interface LandlordDashboardData {
   activities: ActivityLog[];
   stats: LandlordStats;
 }
+
 

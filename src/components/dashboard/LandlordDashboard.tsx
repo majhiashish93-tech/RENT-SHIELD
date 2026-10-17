@@ -22,12 +22,24 @@ import {
   AlertCircle,
   Building,
   Check,
-  CreditCard
+  CreditCard,
+  Search,
+  Copy,
+  Archive,
+  RotateCcw,
+  Edit2,
+  Trash2,
+  UserPlus,
+  Link as LinkIcon
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
 import type { 
   RentalDocument,
   LandlordDashboardData,
+  Property,
+  PropertyUnit,
+  Tenancy,
+  TenancyInvitation,
   PropertyType,
   PaymentMethod,
   TicketStatus,
@@ -37,7 +49,14 @@ import type {
 import { 
   fetchLandlordDashboardData, 
   createProperty, 
+  updateProperty,
+  archiveProperty,
   createPropertyUnit, 
+  updatePropertyUnit,
+  deletePropertyUnit,
+  createTenancyInvitation,
+  revokeTenancyInvitation,
+  terminateTenancy,
   connectTenantToProperty, 
   recordLandlordPayment, 
   createUtilityBill, 
@@ -47,7 +66,12 @@ import {
 import { formatINR, formatDateIN } from '../../services/tenantService';
 import { LandlordEmptyState } from './LandlordEmptyState';
 import { CreatePropertyModal } from './CreatePropertyModal';
+import { EditPropertyModal } from './EditPropertyModal';
+import { PropertyDetailsModal } from './PropertyDetailsModal';
 import { AddUnitModal } from './AddUnitModal';
+import { EditUnitModal } from './EditUnitModal';
+import { CreateInvitationModal } from './CreateInvitationModal';
+import { TenancyDetailsModal } from './TenancyDetailsModal';
 import { ConnectTenantModal } from './ConnectTenantModal';
 import { LandlordRecordPaymentModal } from './LandlordRecordPaymentModal';
 import { CreateUtilityInvoiceModal } from './CreateUtilityInvoiceModal';
@@ -76,7 +100,18 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
 
   // Modals state
   const [createPropertyOpen, setCreatePropertyOpen] = useState(false);
+  const [editPropertyOpen, setEditPropertyOpen] = useState(false);
+  const [selectedPropertyForEdit, setSelectedPropertyForEdit] = useState<Property | null>(null);
+  const [propertyDetailsOpen, setPropertyDetailsOpen] = useState(false);
+  const [selectedPropertyForDetails, setSelectedPropertyForDetails] = useState<Property | null>(null);
   const [addUnitOpen, setAddUnitOpen] = useState(false);
+  const [unitModalTargetProperty, setUnitModalTargetProperty] = useState<Property | null>(null);
+  const [editUnitOpen, setEditUnitOpen] = useState(false);
+  const [selectedUnitForEdit, setSelectedUnitForEdit] = useState<PropertyUnit | null>(null);
+  const [createInvitationOpen, setCreateInvitationOpen] = useState(false);
+  const [tenancyDetailsOpen, setTenancyDetailsOpen] = useState(false);
+  const [selectedTenancyForDetails, setSelectedTenancyForDetails] = useState<Tenancy | null>(null);
+
   const [connectTenantOpen, setConnectTenantOpen] = useState(false);
   const [recordPaymentOpen, setRecordPaymentOpen] = useState(false);
   const [createUtilityOpen, setCreateUtilityOpen] = useState(false);
@@ -84,6 +119,17 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
   const [editNameOpen, setEditNameOpen] = useState(false);
   const [newName, setNewName] = useState(profile?.full_name || '');
   const [isUpdatingName, setIsUpdatingName] = useState(false);
+
+  // Search & Filter state for Properties
+  const [propertySearch, setPropertySearch] = useState('');
+  const [propertyTypeFilter, setPropertyTypeFilter] = useState<string>('all');
+  const [propertyArchiveFilter, setPropertyArchiveFilter] = useState<'active' | 'archived'>('active');
+
+  // Search & Filter state for Tenants & Invitations
+  const [tenantSearch, setTenantSearch] = useState('');
+  const [tenantStatusFilter, setTenantStatusFilter] = useState<string>('all');
+  const [tenantSubTab, setTenantSubTab] = useState<'leases' | 'invitations'>('leases');
+  const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
   // Notifications / Toast
   const [notification, setNotification] = useState<string | null>(null);
@@ -152,6 +198,46 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
     }
   };
 
+  const handleUpdateProperty = async (data: {
+    name: string;
+    propertyType: PropertyType;
+    address: string;
+    city: string;
+    state: string;
+    pincode: string;
+    monthlyRent: number;
+    securityDeposit: number;
+    description?: string;
+  }) => {
+    if (!user?.id || !selectedPropertyForEdit) return;
+    const res = await updateProperty({
+      landlordId: user.id,
+      propertyId: selectedPropertyForEdit.id,
+      ...data,
+    });
+    if (res.error) {
+      showToast(`Error updating property: ${res.error}`);
+    } else {
+      showToast(`Property "${data.name}" updated successfully.`);
+      await loadData();
+    }
+  };
+
+  const handleToggleArchive = async (propertyId: string, currentArchiveStatus: boolean) => {
+    if (!user?.id) return;
+    const res = await archiveProperty({
+      landlordId: user.id,
+      propertyId,
+      isArchived: !currentArchiveStatus,
+    });
+    if (res.error) {
+      showToast(res.error);
+    } else {
+      showToast(currentArchiveStatus ? 'Property restored to active portfolio.' : 'Property moved to archive.');
+      await loadData();
+    }
+  };
+
   const handleAddUnit = async (data: {
     propertyId: string;
     unitNumber: string;
@@ -168,6 +254,96 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
       showToast(`Error adding unit: ${res.error}`);
     } else {
       showToast(`Unit ${data.unitNumber} added to property.`);
+      await loadData();
+    }
+  };
+
+  const handleUpdateUnit = async (data: {
+    unitNumber: string;
+    bedrooms: number;
+    bathrooms: number;
+    monthlyRent: number;
+    occupancyStatus: 'vacant' | 'occupied' | 'maintenance';
+  }) => {
+    if (!user?.id || !selectedUnitForEdit) return;
+    const res = await updatePropertyUnit({
+      landlordId: user.id,
+      unitId: selectedUnitForEdit.id,
+      propertyId: selectedUnitForEdit.property_id,
+      ...data,
+    });
+    if (res.error) {
+      showToast(`Error updating unit: ${res.error}`);
+    } else {
+      showToast(`Unit ${data.unitNumber} updated successfully.`);
+      await loadData();
+    }
+  };
+
+  const handleDeleteUnit = async (unitId: string, propertyId: string) => {
+    if (!user?.id) return;
+    const res = await deletePropertyUnit({
+      landlordId: user.id,
+      unitId,
+      propertyId,
+    });
+    if (res.error) {
+      showToast(res.error);
+    } else {
+      showToast('Unit removed successfully.');
+      await loadData();
+    }
+  };
+
+  const handleCreateInvitation = async (data: {
+    propertyId: string;
+    propertyUnitId?: string;
+    tenantEmail: string;
+    rentAmount: number;
+    securityDeposit: number;
+    dueDayOfMonth: number;
+    startDate: string;
+    endDate?: string;
+  }) => {
+    if (!user?.id) throw new Error('Landlord not authenticated');
+    const res = await createTenancyInvitation({
+      landlordId: user.id,
+      ...data,
+    });
+    if (res.error || !res.data) {
+      throw new Error(res.error || 'Failed to create invitation');
+    }
+    showToast(`Invitation generated for ${data.tenantEmail}`);
+    await loadData();
+    return res.data;
+  };
+
+  const handleRevokeInvitation = async (invitationId: string) => {
+    if (!user?.id) return;
+    const res = await revokeTenancyInvitation({
+      landlordId: user.id,
+      invitationId,
+    });
+    if (res.error) {
+      showToast(`Error revoking invitation: ${res.error}`);
+    } else {
+      showToast('Invitation revoked.');
+      await loadData();
+    }
+  };
+
+  const handleTerminateTenancy = async (tenancyId: string, unitId?: string, reason?: string) => {
+    if (!user?.id) return;
+    const res = await terminateTenancy({
+      landlordId: user.id,
+      tenancyId,
+      unitId,
+      reason,
+    });
+    if (res.error) {
+      showToast(`Error terminating tenancy: ${res.error}`);
+    } else {
+      showToast('Tenancy contract concluded. Records preserved for audit.');
       await loadData();
     }
   };
@@ -760,87 +936,241 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
             )}
 
             {/* TAB 2: PROPERTIES & UNITS */}
-            {activeTab === 'properties' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                      Registered Properties &amp; Portfolios
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {dashboardData.properties.length} properties managed across your profile
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setCreatePropertyOpen(true)}
-                      className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>Add Property</span>
-                    </button>
-                    <button
-                      onClick={() => setAddUnitOpen(true)}
-                      className="px-3.5 py-2 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-navy-700 transition-colors flex items-center gap-1.5"
-                    >
-                      <Building className="w-4 h-4 text-teal-500" />
-                      <span>Add Unit</span>
-                    </button>
-                  </div>
-                </div>
+            {activeTab === 'properties' && (() => {
+              const activeCount = dashboardData.properties.filter(p => !p.is_archived).length;
+              const archivedCount = dashboardData.properties.filter(p => p.is_archived).length;
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {dashboardData.properties.map((p) => {
-                    const unitsForProp = dashboardData.units.filter(u => u.property_id === p.id);
-                    const tenanciesForProp = dashboardData.tenancies.filter(t => t.property_id === p.id);
+              const filteredProperties = dashboardData.properties.filter(p => {
+                const isArchived = Boolean(p.is_archived);
+                if (propertyArchiveFilter === 'active' && isArchived) return false;
+                if (propertyArchiveFilter === 'archived' && !isArchived) return false;
 
-                    return (
-                      <div
-                        key={p.id}
-                        className="bg-white dark:bg-navy-900 rounded-2xl p-5 shadow-card border border-slate-200 dark:border-navy-800 space-y-3"
+                if (propertyTypeFilter !== 'all' && p.property_type !== propertyTypeFilter) return false;
+
+                if (propertySearch.trim()) {
+                  const q = propertySearch.toLowerCase();
+                  const matchName = p.name?.toLowerCase().includes(q);
+                  const matchCity = p.city?.toLowerCase().includes(q);
+                  const matchAddress = p.address?.toLowerCase().includes(q);
+                  if (!matchName && !matchCity && !matchAddress) return false;
+                }
+                return true;
+              });
+
+              return (
+                <div className="space-y-4">
+                  {/* Header & Main Actions */}
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                        Property &amp; Unit Portfolio
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {dashboardData.properties.length} total properties ({activeCount} active, {archivedCount} archived)
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setCreatePropertyOpen(true)}
+                        className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5"
                       >
-                        <div className="flex items-start justify-between">
-                          <div>
-                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 uppercase">
-                              {p.property_type}
-                            </span>
-                            <h4 className="font-bold text-base text-slate-900 dark:text-white mt-1">
-                              {p.name}
-                            </h4>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {p.address}, {p.city}, {p.state} - {p.pincode}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                              {p.monthly_rent ? formatINR(p.monthly_rent) : 'Flexible'}/mo
-                            </span>
-                            <span className="block text-[10px] text-slate-400">
-                              Deposit: {formatINR(p.security_deposit || 0)}
-                            </span>
-                          </div>
-                        </div>
+                        <Plus className="w-4 h-4" />
+                        <span>Add Property</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          setUnitModalTargetProperty(null);
+                          setAddUnitOpen(true);
+                        }}
+                        className="px-3.5 py-2 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-200 dark:border-navy-700 transition-colors flex items-center gap-1.5"
+                      >
+                        <Building className="w-4 h-4 text-teal-500" />
+                        <span>Add Unit</span>
+                      </button>
+                    </div>
+                  </div>
 
-                        {p.description && (
-                          <p className="text-xs text-slate-600 dark:text-slate-300 italic border-l-2 border-teal-500 pl-2">
-                            {p.description}
-                          </p>
-                        )}
-
-                        <div className="pt-3 border-t border-slate-100 dark:border-navy-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                          <span>
-                            {unitsForProp.length > 0 ? `${unitsForProp.length} units listed` : `1 primary unit (${p.unit_number})`}
-                          </span>
-                          <span className="font-semibold text-teal-600 dark:text-teal-400">
-                            {tenanciesForProp.length} active leases
-                          </span>
-                        </div>
+                  {/* Search, Filter Bar, and Active/Archived Toggle */}
+                  <div className="bg-white dark:bg-navy-900 rounded-2xl p-3.5 shadow-card border border-slate-200 dark:border-navy-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 w-full sm:w-auto flex-1">
+                      <div className="relative flex-1 max-w-sm">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={propertySearch}
+                          onChange={(e) => setPropertySearch(e.target.value)}
+                          placeholder="Search properties by name, city, address..."
+                          className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:ring-2 focus:ring-teal-500 outline-none"
+                        />
                       </div>
-                    );
-                  })}
+
+                      <select
+                        value={propertyTypeFilter}
+                        onChange={(e) => setPropertyTypeFilter(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-teal-500 outline-none shrink-0"
+                      >
+                        <option value="all">All Types</option>
+                        <option value="1BHK">1 BHK</option>
+                        <option value="2BHK">2 BHK</option>
+                        <option value="3BHK">3 BHK</option>
+                        <option value="Studio">Studio</option>
+                        <option value="Villa">Villa</option>
+                        <option value="Commercial">Commercial</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-navy-800 p-1 rounded-xl shrink-0">
+                      <button
+                        onClick={() => setPropertyArchiveFilter('active')}
+                        className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors ${
+                          propertyArchiveFilter === 'active'
+                            ? 'bg-white dark:bg-navy-900 text-teal-700 dark:text-teal-400 shadow-sm'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Active ({activeCount})
+                      </button>
+                      <button
+                        onClick={() => setPropertyArchiveFilter('archived')}
+                        className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors ${
+                          propertyArchiveFilter === 'archived'
+                            ? 'bg-white dark:bg-navy-900 text-teal-700 dark:text-teal-400 shadow-sm'
+                            : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        Archived ({archivedCount})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Properties Grid */}
+                  {filteredProperties.length === 0 ? (
+                    <div className="bg-white dark:bg-navy-900 rounded-2xl p-12 text-center shadow-card border border-slate-200 dark:border-navy-800 text-slate-500 dark:text-slate-400">
+                      <Building2 className="w-10 h-10 mx-auto mb-3 text-slate-400" />
+                      <p className="text-sm font-semibold mb-1">No matching properties found</p>
+                      <p className="text-xs max-w-sm mx-auto">
+                        {propertySearch || propertyTypeFilter !== 'all'
+                          ? 'Try adjusting your search query or filters.'
+                          : propertyArchiveFilter === 'archived'
+                          ? 'You have no archived properties.'
+                          : 'Get started by creating your first property listing.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredProperties.map((p) => {
+                        const unitsForProp = dashboardData.units.filter(u => u.property_id === p.id);
+                        const tenanciesForProp = dashboardData.tenancies.filter(t => t.property_id === p.id && t.status === 'active');
+                        const totalUnits = unitsForProp.length || 1;
+                        const occupiedUnits = tenanciesForProp.length;
+                        const occupancyRate = totalUnits > 0 ? Math.round((occupiedUnits / totalUnits) * 100) : 0;
+                        const isArchived = Boolean(p.is_archived);
+
+                        return (
+                          <div
+                            key={p.id}
+                            className={`bg-white dark:bg-navy-900 rounded-2xl p-5 shadow-card border transition-all space-y-3.5 ${
+                              isArchived
+                                ? 'border-amber-200 dark:border-amber-900/60 opacity-80'
+                                : 'border-slate-200 dark:border-navy-800 hover:border-teal-500/50'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800 uppercase">
+                                    {p.property_type}
+                                  </span>
+                                  {isArchived && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 uppercase">
+                                      Archived
+                                    </span>
+                                  )}
+                                </div>
+                                <h4 className="font-bold text-base text-slate-900 dark:text-white mt-1.5">
+                                  {p.name}
+                                </h4>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  {p.address}, {p.city}, {p.state} - {p.pincode}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 block">
+                                  {p.monthly_rent ? formatINR(p.monthly_rent) : 'Flexible'}/mo
+                                </span>
+                                <span className="text-[10px] text-slate-400">
+                                  Deposit: {formatINR(p.security_deposit || 0)}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Occupancy Indicator */}
+                            <div className="p-3 rounded-xl bg-slate-50 dark:bg-navy-950/60 border border-slate-100 dark:border-navy-800 space-y-1.5">
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="text-slate-500 dark:text-slate-400 font-medium">Occupancy</span>
+                                <span className="font-bold text-slate-800 dark:text-slate-200">
+                                  {occupiedUnits} of {totalUnits} Units Leased ({occupancyRate}%)
+                                </span>
+                              </div>
+                              <div className="w-full bg-slate-200 dark:bg-navy-800 h-2 rounded-full overflow-hidden">
+                                <div
+                                  className="bg-teal-500 h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${occupancyRate}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            {p.description && (
+                              <p className="text-xs text-slate-600 dark:text-slate-300 italic border-l-2 border-teal-500 pl-2">
+                                {p.description}
+                              </p>
+                            )}
+
+                            {/* Action Buttons */}
+                            <div className="pt-3 border-t border-slate-100 dark:border-navy-800 flex items-center justify-between gap-2">
+                              <button
+                                onClick={() => {
+                                  setSelectedPropertyForDetails(p);
+                                  setPropertyDetailsOpen(true);
+                                }}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-navy-800 dark:hover:bg-navy-750 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl transition-colors flex items-center gap-1.5"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-teal-500" />
+                                <span>Details &amp; Units ({unitsForProp.length})</span>
+                              </button>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  onClick={() => {
+                                    setSelectedPropertyForEdit(p);
+                                    setEditPropertyOpen(true);
+                                  }}
+                                  className="p-1.5 text-slate-500 hover:text-teal-600 hover:bg-slate-100 dark:hover:bg-navy-800 rounded-lg transition-colors"
+                                  title="Edit Property"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  onClick={() => handleToggleArchive(p.id, isArchived)}
+                                  className={`p-1.5 rounded-lg transition-colors ${
+                                    isArchived
+                                      ? 'text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                                      : 'text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                                  }`}
+                                  title={isArchived ? 'Restore Property' : 'Archive Property'}
+                                >
+                                  {isArchived ? <RotateCcw className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* TAB 3: MAINTENANCE TICKETS */}
             {activeTab === 'tickets' && (
@@ -920,68 +1250,322 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
             )}
 
             {/* TAB 4: TENANT ROSTER & LEASES */}
-            {activeTab === 'tenants' && (
-              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
-                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between">
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                      Active Tenant Leases &amp; Directory
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Verified tenant profiles linked through database contracts
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setConnectTenantOpen(true)}
-                    className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Connect New Tenant</span>
-                  </button>
-                </div>
+            {activeTab === 'tenants' && (() => {
+              const activeTenancies = dashboardData.tenancies.filter(t => t.status === 'active');
+              const pendingInvitations = dashboardData.invitations.filter(i => i.status === 'pending');
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
-                        <th className="py-3 px-4">Tenant Name</th>
-                        <th className="py-3 px-4">Email</th>
-                        <th className="py-3 px-4">Property</th>
-                        <th className="py-3 px-4">Monthly Rent</th>
-                        <th className="py-3 px-4">Lease Term</th>
-                        <th className="py-3 px-4">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
-                      {dashboardData.tenancies.map((t) => (
-                        <tr key={t.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50">
-                          <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                            {t.tenant?.full_name || 'Tenant'}
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300 font-mono">
-                            {t.tenant?.email}
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300">
-                            {t.property?.name} ({t.property?.unit_number || 'Unit 1'})
-                          </td>
-                          <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                            {formatINR(t.rent_amount)}
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                            {formatDateIN(t.start_date)} {t.end_date ? `to ${formatDateIN(t.end_date)}` : '(Indefinite)'}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
-                              Active Lease
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              const filteredTenancies = dashboardData.tenancies.filter(t => {
+                if (tenantStatusFilter !== 'all' && t.status !== tenantStatusFilter) return false;
+
+                if (tenantSearch.trim()) {
+                  const q = tenantSearch.toLowerCase();
+                  const matchTenantName = t.tenant?.full_name?.toLowerCase().includes(q);
+                  const matchTenantEmail = t.tenant?.email?.toLowerCase().includes(q);
+                  const matchPropertyName = t.property?.name?.toLowerCase().includes(q);
+                  const matchUnit = t.property?.unit_number?.toLowerCase().includes(q);
+                  if (!matchTenantName && !matchTenantEmail && !matchPropertyName && !matchUnit) return false;
+                }
+                return true;
+              });
+
+              const handleCopyInviteLink = (inv: TenancyInvitation) => {
+                const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
+                const link = `${origin}/?invite=${inv.token}`;
+                navigator.clipboard.writeText(link);
+                setCopiedInviteId(inv.id);
+                showToast('Invitation link copied to clipboard.');
+                setTimeout(() => setCopiedInviteId(null), 3000);
+              };
+
+              return (
+                <div className="space-y-4">
+                  {/* Top Bar */}
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h3 className="font-bold text-base text-slate-900 dark:text-white">
+                        Tenant Directory &amp; Leases
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {dashboardData.tenancies.length} total tenancy records ({activeTenancies.length} active leases) &bull; {pendingInvitations.length} pending invitations
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => setCreateInvitationOpen(true)}
+                        className="px-3.5 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        <span>Invite Tenant</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sub-Tabs: Leases vs Invitations */}
+                  <div className="bg-white dark:bg-navy-900 rounded-2xl p-2 shadow-card border border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => setTenantSubTab('leases')}
+                        className={`px-4 py-2 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 ${
+                          tenantSubTab === 'leases'
+                            ? 'bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Leased Tenants ({dashboardData.tenancies.length})</span>
+                      </button>
+
+                      <button
+                        onClick={() => setTenantSubTab('invitations')}
+                        className={`px-4 py-2 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5 ${
+                          tenantSubTab === 'invitations'
+                            ? 'bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <LinkIcon className="w-3.5 h-3.5" />
+                        <span>Secure Invitations ({dashboardData.invitations.length})</span>
+                      </button>
+                    </div>
+
+                    {tenantSubTab === 'leases' && (
+                      <div className="flex items-center gap-2 w-full sm:w-auto">
+                        <div className="relative flex-1 sm:w-64">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={tenantSearch}
+                            onChange={(e) => setTenantSearch(e.target.value)}
+                            placeholder="Search by tenant name, email, property..."
+                            className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:ring-2 focus:ring-teal-500 outline-none"
+                          />
+                        </div>
+
+                        <select
+                          value={tenantStatusFilter}
+                          onChange={(e) => setTenantStatusFilter(e.target.value)}
+                          className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-xs text-slate-900 dark:text-white focus:ring-2 focus:ring-teal-500 outline-none shrink-0"
+                        >
+                          <option value="all">All Leases</option>
+                          <option value="active">Active Only</option>
+                          <option value="terminated">Terminated</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* SUB-VIEW A: LEASES DIRECTORY */}
+                  {tenantSubTab === 'leases' && (
+                    <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                      {filteredTenancies.length === 0 ? (
+                        <div className="p-12 text-center text-slate-500 dark:text-slate-400">
+                          <Users className="w-10 h-10 mx-auto mb-3 text-slate-400" />
+                          <p className="text-sm font-semibold mb-1">No tenancy records match your criteria</p>
+                          <p className="text-xs max-w-sm mx-auto">
+                            {tenantSearch || tenantStatusFilter !== 'all'
+                              ? 'Try adjusting your search query or filters.'
+                              : 'Invite a tenant to register their lease agreement into your portfolio.'}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                                <th className="py-3 px-4">Tenant Name</th>
+                                <th className="py-3 px-4">Email</th>
+                                <th className="py-3 px-4">Property &amp; Unit</th>
+                                <th className="py-3 px-4">Monthly Rent</th>
+                                <th className="py-3 px-4">Lease Term</th>
+                                <th className="py-3 px-4">Status</th>
+                                <th className="py-3 px-4 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
+                              {filteredTenancies.map((t) => {
+                                const isLeaseActive = t.status === 'active';
+                                const unitObj = dashboardData.units.find(u => u.id === t.property_unit_id);
+                                const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : t.property?.unit_number || 'Unit 1';
+
+                                return (
+                                  <tr key={t.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                      {t.tenant?.full_name || 'Valued Tenant'}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300 font-mono text-[11px]">
+                                      {t.tenant?.email}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300">
+                                      {t.property?.name}
+                                      <span className="block text-[10px] text-slate-400 font-normal">
+                                        {unitNumber} &bull; {t.property?.city}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                      {formatINR(t.rent_amount)}
+                                      <span className="block text-[10px] text-slate-400 font-normal">
+                                        Due {t.due_day_of_month}th
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                                      {formatDateIN(t.start_date)} {t.end_date ? `to ${formatDateIN(t.end_date)}` : '(Indefinite)'}
+                                    </td>
+                                    <td className="py-3.5 px-4">
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        isLeaseActive
+                                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                          : 'bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-400'
+                                      }`}>
+                                        {isLeaseActive ? 'Active Lease' : 'Terminated'}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right">
+                                      <button
+                                        onClick={() => {
+                                          setSelectedTenancyForDetails(t);
+                                          setTenancyDetailsOpen(true);
+                                        }}
+                                        className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-navy-800 dark:hover:bg-navy-750 text-slate-700 dark:text-slate-300 rounded-lg transition-colors inline-flex items-center gap-1"
+                                      >
+                                        <Eye className="w-3 h-3 text-teal-500" />
+                                        <span>View Agreement</span>
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* SUB-VIEW B: INVITATIONS DIRECTORY */}
+                  {tenantSubTab === 'invitations' && (
+                    <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                      <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between">
+                        <div>
+                          <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                            Generated Onboarding Invitations
+                          </h4>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            Single-use crypto tokens for secure tenant authentication and lease acceptance
+                          </p>
+                        </div>
+                      </div>
+
+                      {dashboardData.invitations.length === 0 ? (
+                        <div className="p-12 text-center text-slate-500 dark:text-slate-400">
+                          <LinkIcon className="w-10 h-10 mx-auto mb-3 text-teal-500" />
+                          <p className="text-sm font-semibold mb-1">No tenant invitations issued yet</p>
+                          <p className="text-xs max-w-sm mx-auto mb-4">
+                            Click &ldquo;Invite Tenant&rdquo; above to generate a shareable onboarding link for your property.
+                          </p>
+                          <button
+                            onClick={() => setCreateInvitationOpen(true)}
+                            className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow transition-colors inline-flex items-center gap-1.5"
+                          >
+                            <UserPlus className="w-4 h-4" />
+                            <span>Create First Invitation</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                                <th className="py-3 px-4">Invited Email</th>
+                                <th className="py-3 px-4">Property &amp; Unit</th>
+                                <th className="py-3 px-4">Rent &amp; Deposit</th>
+                                <th className="py-3 px-4">Status</th>
+                                <th className="py-3 px-4">Expiry</th>
+                                <th className="py-3 px-4 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
+                              {dashboardData.invitations.map((inv) => {
+                                const isPending = inv.status === 'pending';
+                                const isExpired = inv.status === 'expired' || (isPending && new Date(inv.expires_at) <= new Date());
+                                const isAccepted = inv.status === 'accepted';
+                                const isRevoked = inv.status === 'revoked';
+
+                                return (
+                                  <tr key={inv.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
+                                    <td className="py-3.5 px-4 font-mono font-medium text-slate-900 dark:text-white">
+                                      {inv.tenant_email}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300">
+                                      {inv.property?.name || 'Property'}
+                                      <span className="block text-[10px] text-slate-400">
+                                        {inv.unit ? `Unit ${inv.unit.unit_number}` : 'Whole Property'}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
+                                      {formatINR(inv.rent_amount)}/mo
+                                      <span className="block text-[10px] text-slate-400 font-normal">
+                                        Deposit: {formatINR(inv.security_deposit || 0)}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4">
+                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        isAccepted
+                                          ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                          : isRevoked
+                                          ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                                          : isExpired
+                                          ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                          : 'bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                                      }`}>
+                                        {isAccepted ? 'Accepted' : isRevoked ? 'Revoked' : isExpired ? 'Expired' : 'Pending'}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 text-[11px]">
+                                      {formatDateIN(inv.expires_at)}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right">
+                                      <div className="flex items-center justify-end gap-1.5">
+                                        {isPending && !isExpired && (
+                                          <>
+                                            <button
+                                              onClick={() => handleCopyInviteLink(inv)}
+                                              className="px-2.5 py-1 text-[11px] font-semibold bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/60 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 rounded-lg transition-colors inline-flex items-center gap-1"
+                                            >
+                                              {copiedInviteId === inv.id ? (
+                                                <>
+                                                  <Check className="w-3 h-3 text-emerald-500" />
+                                                  <span>Copied</span>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Copy className="w-3 h-3" />
+                                                  <span>Copy Link</span>
+                                                </>
+                                              )}
+                                            </button>
+                                            <button
+                                              onClick={() => handleRevokeInvitation(inv.id)}
+                                              className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
+                                              title="Revoke Invitation"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* TAB 5: COMPLIANCE DOCUMENTS */}
             {activeTab === 'documents' && (
@@ -1205,11 +1789,78 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
         onSubmit={handleCreateProperty}
       />
 
+      <EditPropertyModal
+        isOpen={editPropertyOpen}
+        property={selectedPropertyForEdit}
+        onClose={() => {
+          setEditPropertyOpen(false);
+          setSelectedPropertyForEdit(null);
+        }}
+        onSubmit={handleUpdateProperty}
+      />
+
+      <PropertyDetailsModal
+        isOpen={propertyDetailsOpen}
+        property={selectedPropertyForDetails}
+        units={dashboardData?.units || []}
+        tenancies={dashboardData?.tenancies || []}
+        onClose={() => {
+          setPropertyDetailsOpen(false);
+          setSelectedPropertyForDetails(null);
+        }}
+        onEditProperty={(prop) => {
+          setSelectedPropertyForEdit(prop);
+          setEditPropertyOpen(true);
+        }}
+        onAddUnit={(prop) => {
+          setUnitModalTargetProperty(prop);
+          setAddUnitOpen(true);
+        }}
+        onEditUnit={(unit) => {
+          setSelectedUnitForEdit(unit);
+          setEditUnitOpen(true);
+        }}
+        onDeleteUnit={handleDeleteUnit}
+        onToggleArchive={handleToggleArchive}
+      />
+
       <AddUnitModal
         isOpen={addUnitOpen}
-        onClose={() => setAddUnitOpen(false)}
-        properties={dashboardData?.properties || []}
+        onClose={() => {
+          setAddUnitOpen(false);
+          setUnitModalTargetProperty(null);
+        }}
+        properties={unitModalTargetProperty ? [unitModalTargetProperty] : (dashboardData?.properties || [])}
         onSubmit={handleAddUnit}
+      />
+
+      <EditUnitModal
+        isOpen={editUnitOpen}
+        unit={selectedUnitForEdit}
+        onClose={() => {
+          setEditUnitOpen(false);
+          setSelectedUnitForEdit(null);
+        }}
+        onSubmit={handleUpdateUnit}
+      />
+
+      <CreateInvitationModal
+        isOpen={createInvitationOpen}
+        properties={dashboardData?.properties.filter(p => !p.is_archived) || []}
+        units={dashboardData?.units || []}
+        onClose={() => setCreateInvitationOpen(false)}
+        onSubmit={handleCreateInvitation}
+      />
+
+      <TenancyDetailsModal
+        isOpen={tenancyDetailsOpen}
+        tenancy={selectedTenancyForDetails}
+        units={dashboardData?.units || []}
+        onClose={() => {
+          setTenancyDetailsOpen(false);
+          setSelectedTenancyForDetails(null);
+        }}
+        onTerminate={handleTerminateTenancy}
       />
 
       <ConnectTenantModal

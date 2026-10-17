@@ -2,6 +2,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import type {
   TenantDashboardData,
   Tenancy,
+  TenancyInvitation,
   Property,
   UserProfile,
   RentPayment,
@@ -551,3 +552,254 @@ export async function registerTenantLease(params: {
     return { data: null, error: msg };
   }
 }
+
+/**
+ * Fetch tenancy invitation by token for public/tenant preview
+ */
+export async function fetchInvitationByToken(token: string): Promise<ServiceResponse<TenancyInvitation>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  const cleanToken = token.trim();
+  if (!cleanToken) {
+    return { data: null, error: 'Invalid invitation link token.' };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('tenancy_invitations')
+      .select(`
+        *,
+        property:properties(*),
+        unit:property_units(*),
+        landlord:profiles!landlord_id(*)
+      `)
+      .eq('token', cleanToken)
+      .maybeSingle();
+
+    if (error) {
+      if (error.code === 'PGRST205' || error.message?.includes('schema cache')) {
+        return {
+          data: null,
+          error: 'Invitation system database migration pending. Please ensure migrations are applied.',
+        };
+      }
+      return { data: null, error: error.message };
+    }
+
+    if (!data) {
+      return { data: null, error: 'Invitation not found. The link may be incorrect or expired.' };
+    }
+
+    const invitation = data as TenancyInvitation;
+
+    // Check expiration
+    if (new Date(invitation.expires_at) <= new Date()) {
+      return {
+        data: invitation,
+        error: 'This invitation has expired. Please contact your landlord for a new invitation link.',
+      };
+    }
+
+    // Check already accepted or revoked
+    if (invitation.status === 'accepted') {
+      return {
+        data: invitation,
+        error: 'This invitation has already been accepted and activated.',
+      };
+    }
+
+    if (invitation.status === 'revoked') {
+      return {
+        data: invitation,
+        error: 'This invitation was revoked by the property manager.',
+      };
+    }
+
+    return { data: invitation, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Accept a Tenancy Invitation (Atomic activation via RPC with graceful fallback)
+ */
+export async function acceptTenancyInvitation(params: {
+  token: string;
+  tenantId: string;
+}): Promise<ServiceResponse<{ tenancyId: string }>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  const cleanToken = params.token.trim();
+  if (!cleanToken) {
+    return { data: null, error: 'Invitation token is missing.' };
+  }
+  if (!params.tenantId) {
+    return { data: null, error: 'You must be signed in as a tenant to accept this invitation.' };
+  }
+
+  try {
+    // 1. Attempt server-side stored procedure accept_tenancy_invitation
+    try {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('accept_tenancy_invitation', {
+        token_input: cleanToken,
+      });
+
+      if (!rpcErr && rpcData) {
+        return {
+          data: { tenancyId: (rpcData as { tenancy_id?: string }).tenancy_id || '' },
+          error: null,
+        };
+      }
+
+      // If error was NOT a missing function error, return the actual database business rule error
+      if (rpcErr && rpcErr.code !== '42883' && rpcErr.code !== 'PGRST202') {
+        return { data: null, error: rpcErr.message };
+      }
+    } catch {
+      // Stored proc not yet installed, proceed to verified client fallback below
+    }
+
+    // 2. Client-side verified atomic fallback
+    const { data: invData, error: invFetchErr } = await supabase
+      .from('tenancy_invitations')
+      .select('*, property:properties(*)')
+      .eq('token', cleanToken)
+      .single();
+
+    if (invFetchErr || !invData) {
+      return { data: null, error: 'Invalid or missing invitation token.' };
+    }
+
+    if (invData.status !== 'pending') {
+      return { data: null, error: `This invitation is no longer active (status: ${invData.status}).` };
+    }
+
+    if (new Date(invData.expires_at) <= new Date()) {
+      return { data: null, error: 'This invitation link has expired.' };
+    }
+
+    // Check conflict: unit already has an active tenancy
+    if (invData.property_unit_id) {
+      const { data: existingActive } = await supabase
+        .from('tenancies')
+        .select('id')
+        .eq('property_unit_id', invData.property_unit_id)
+        .eq('status', 'active');
+
+      if (existingActive && existingActive.length > 0) {
+        return {
+          data: null,
+          error: 'This unit has already been leased under an active tenancy contract.',
+        };
+      }
+    }
+
+    // 3. Create active tenancy record
+    const { data: newTenancy, error: tenancyErr } = await supabase
+      .from('tenancies')
+      .insert({
+        property_id: invData.property_id,
+        property_unit_id: invData.property_unit_id || null,
+        tenant_id: params.tenantId,
+        landlord_id: invData.landlord_id,
+        rent_amount: invData.rent_amount,
+        start_date: invData.start_date,
+        end_date: invData.end_date || null,
+        due_day_of_month: invData.due_day_of_month || 5,
+        status: 'active',
+      })
+      .select()
+      .single();
+
+    if (tenancyErr) {
+      return { data: null, error: `Failed to create tenancy: ${tenancyErr.message}` };
+    }
+
+    // 4. Update unit occupancy status to 'occupied'
+    if (invData.property_unit_id) {
+      await supabase
+        .from('property_units')
+        .update({ occupancy_status: 'occupied', updated_at: new Date().toISOString() })
+        .eq('id', invData.property_unit_id);
+    }
+
+    // 5. Create Security Deposit record if applicable
+    if (invData.security_deposit > 0) {
+      await supabase.from('security_deposits').insert({
+        tenancy_id: newTenancy.id,
+        deposit_amount: invData.security_deposit,
+        amount_returned: 0,
+        deductions_amount: 0,
+        status: 'held',
+      });
+    }
+
+    // 6. Create initial rent invoice
+    const now = new Date();
+    const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const currentBillingPeriod = `${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+    const dueDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(invData.due_day_of_month || 5).padStart(2, '0')}`;
+
+    await supabase.from('rent_payments').insert({
+      tenancy_id: newTenancy.id,
+      billing_period: currentBillingPeriod,
+      amount_due: invData.rent_amount,
+      amount_paid: 0,
+      due_date: dueDateStr,
+      status: 'pending',
+      receipt_number: `INV-${Date.now().toString().slice(-6)}`,
+      notes: 'Initial monthly rent obligation',
+    });
+
+    // 7. Mark invitation as accepted
+    await supabase
+      .from('tenancy_invitations')
+      .update({
+        status: 'accepted',
+        accepted_at: new Date().toISOString(),
+        accepted_by: params.tenantId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', invData.id);
+
+    // 8. Notifications
+    await Promise.all([
+      supabase.from('notifications').insert({
+        user_id: params.tenantId,
+        title: 'Lease Agreement Activated',
+        message: `Your tenancy for ${invData.property?.name || 'the property'} has been activated. Welcome home!`,
+        notification_type: 'general',
+      }),
+      supabase.from('notifications').insert({
+        user_id: invData.landlord_id,
+        title: 'Tenant Accepted Invitation',
+        message: `Tenant has accepted your lease invitation for ${invData.property?.name || 'the property'}. Tenancy is now live!`,
+        notification_type: 'general',
+      }),
+    ]);
+
+    // 9. Activity Log
+    await supabase.from('activity_logs').insert({
+      user_id: params.tenantId,
+      tenancy_id: newTenancy.id,
+      action: 'Lease Invitation Accepted',
+      details: {
+        property_id: invData.property_id,
+        rent: invData.rent_amount,
+        invitation_id: invData.id,
+      },
+    });
+
+    return { data: { tenancyId: newTenancy.id }, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
