@@ -365,6 +365,7 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
     });
     if (res.error) {
       showToast(`Error connecting tenant: ${res.error}`);
+      throw new Error(res.error);
     } else {
       showToast(`Tenant lease activated for ${data.tenantEmail}. First invoice generated.`);
       await loadData();
@@ -1866,9 +1867,10 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
       <ConnectTenantModal
         isOpen={connectTenantOpen}
         onClose={() => setConnectTenantOpen(false)}
-        properties={dashboardData?.properties || []}
+        properties={dashboardData?.properties.filter(p => !p.is_archived) || []}
         units={dashboardData?.units || []}
         onSubmit={handleConnectTenant}
+        onGenerateInvite={handleCreateInvitation}
       />
 
       <LandlordRecordPaymentModal

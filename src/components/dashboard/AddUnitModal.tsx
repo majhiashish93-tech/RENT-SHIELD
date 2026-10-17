@@ -29,11 +29,22 @@ export const AddUnitModal: React.FC<AddUnitModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (properties.length > 0) {
+      if (!propertyId || !properties.some(p => p.id === propertyId)) {
+        setPropertyId(properties[0].id);
+      }
+    }
+  }, [properties, propertyId, isOpen]);
+
   if (!isOpen) return null;
+
+  const currentPropertyId = propertyId || (properties.length > 0 ? properties[0].id : '');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!propertyId) {
+    const effectivePropId = propertyId || (properties.length > 0 ? properties[0].id : '');
+    if (!effectivePropId) {
       setError('Please select a property.');
       return;
     }
@@ -52,7 +63,7 @@ export const AddUnitModal: React.FC<AddUnitModalProps> = ({
 
     try {
       await onSubmit({
-        propertyId,
+        propertyId: effectivePropId,
         unitNumber: unitNumber.trim(),
         bedrooms: parseInt(bedrooms) || 1,
         bathrooms: parseInt(bathrooms) || 1,
@@ -103,7 +114,7 @@ export const AddUnitModal: React.FC<AddUnitModalProps> = ({
               Select Parent Property *
             </label>
             <select
-              value={propertyId}
+              value={currentPropertyId}
               onChange={(e) => setPropertyId(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-white dark:bg-navy-850 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-teal-500 outline-none"
             >

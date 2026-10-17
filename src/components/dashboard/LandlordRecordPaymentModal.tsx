@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Receipt, Loader2 } from 'lucide-react';
 import type { Tenancy, PaymentMethod } from '../../types';
 
@@ -37,11 +37,22 @@ export const LandlordRecordPaymentModal: React.FC<LandlordRecordPaymentModalProp
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (tenancies.length > 0 && !selectedTenancyId) {
+      setSelectedTenancyId(tenancies[0].id);
+      if (tenancies[0].rent_amount) {
+        setAmountPaid(String(tenancies[0].rent_amount));
+      }
+    }
+  }, [tenancies, selectedTenancyId]);
+
   if (!isOpen) return null;
+
+  const currentEffectiveTenancyId = selectedTenancyId || (tenancies.length > 0 ? tenancies[0].id : '');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTenancyId) {
+    if (!currentEffectiveTenancyId) {
       setError('Please select a tenancy.');
       return;
     }
@@ -51,7 +62,7 @@ export const LandlordRecordPaymentModal: React.FC<LandlordRecordPaymentModalProp
       return;
     }
 
-    const currentTen = tenancies.find(t => t.id === selectedTenancyId);
+    const currentTen = tenancies.find(t => t.id === currentEffectiveTenancyId);
     if (!currentTen) {
       setError('Invalid tenancy selected.');
       return;
@@ -116,7 +127,7 @@ export const LandlordRecordPaymentModal: React.FC<LandlordRecordPaymentModalProp
               Select Tenant &amp; Unit *
             </label>
             <select
-              value={selectedTenancyId}
+              value={currentEffectiveTenancyId}
               onChange={(e) => {
                 setSelectedTenancyId(e.target.value);
                 const t = tenancies.find(item => item.id === e.target.value);

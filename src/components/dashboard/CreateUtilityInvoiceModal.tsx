@@ -36,11 +36,21 @@ export const CreateUtilityInvoiceModal: React.FC<CreateUtilityInvoiceModalProps>
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (tenancies.length > 0) {
+      if (!selectedTenancyId || !tenancies.some(t => t.id === selectedTenancyId)) {
+        setSelectedTenancyId(tenancies[0].id);
+      }
+    }
+  }, [tenancies, selectedTenancyId, isOpen]);
+
   if (!isOpen) return null;
+
+  const currentTenancyId = selectedTenancyId || (tenancies.length > 0 ? tenancies[0].id : '');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedTenancyId) {
+    if (!currentTenancyId) {
       setError('Please select a tenancy.');
       return;
     }
@@ -50,14 +60,14 @@ export const CreateUtilityInvoiceModal: React.FC<CreateUtilityInvoiceModalProps>
       return;
     }
 
-    const currentTen = tenancies.find(t => t.id === selectedTenancyId);
+    const currentTen = tenancies.find(t => t.id === currentTenancyId);
 
     setIsSubmitting(true);
     setError(null);
 
     try {
       await onSubmit({
-        tenancyId: selectedTenancyId,
+        tenancyId: currentTenancyId,
         tenantId: currentTen?.tenant_id,
         utilityType,
         providerName: providerName.trim(),
@@ -110,7 +120,7 @@ export const CreateUtilityInvoiceModal: React.FC<CreateUtilityInvoiceModalProps>
               Select Tenant &amp; Unit *
             </label>
             <select
-              value={selectedTenancyId}
+              value={currentTenancyId}
               onChange={(e) => setSelectedTenancyId(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-white dark:bg-navy-850 text-slate-900 dark:text-white text-xs focus:ring-2 focus:ring-teal-500 outline-none"
             >
