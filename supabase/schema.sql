@@ -1120,7 +1120,21 @@ BEGIN
 END;
 $$;
 
--- 2. Ensure Unique Constraint on Rent Payments per Tenancy & Billing Period
+-- 2. Safely deduplicate any existing rent_payments before creating the unique index
+DELETE FROM public.rent_payments
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY tenancy_id, billing_period 
+             ORDER BY COALESCE(amount_paid, 0) DESC, created_at DESC
+           ) as rn
+    FROM public.rent_payments
+  ) duplicates
+  WHERE duplicates.rn > 1
+);
+
+-- Ensure Unique Constraint on Rent Payments per Tenancy & Billing Period
 CREATE UNIQUE INDEX IF NOT EXISTS idx_rent_payments_tenancy_period 
   ON public.rent_payments(tenancy_id, billing_period);
 
@@ -1197,6 +1211,20 @@ ALTER TABLE public.utility_bills
 ALTER TABLE public.utility_bills 
   ADD CONSTRAINT utility_bills_status_check 
   CHECK (status IN ('paid', 'pending', 'overdue', 'partially_paid'));
+
+-- Safely deduplicate any existing utility_bills before creating the unique index
+DELETE FROM public.utility_bills
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY tenancy_id, billing_period, utility_type 
+             ORDER BY COALESCE(amount_paid, 0) DESC, created_at DESC
+           ) as rn
+    FROM public.utility_bills
+  ) duplicates
+  WHERE duplicates.rn > 1
+);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_utility_bills_tenancy_period_type
   ON public.utility_bills(tenancy_id, billing_period, utility_type);
