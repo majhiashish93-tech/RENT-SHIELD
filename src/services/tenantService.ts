@@ -53,6 +53,47 @@ export function formatDateIN(dateStr?: string | null): string {
 }
 
 /**
+ * Calculate payment status dynamically from amounts and due date
+ */
+export function derivePaymentStatus(
+  amountDue: number, 
+  amountPaid: number, 
+  dueDate: string
+): import('../types').PaymentStatus {
+  const due = Number(amountDue) || 0;
+  const paid = Number(amountPaid) || 0;
+  
+  if (paid >= due && due > 0) {
+    return 'paid';
+  }
+
+  const dueTime = new Date(dueDate).setHours(23, 59, 59, 999);
+  const isPastDue = !isNaN(dueTime) && dueTime < Date.now();
+
+  if (paid > 0 && isPastDue) {
+    return 'overdue';
+  } else if (paid > 0) {
+    return 'partially_paid';
+  } else if (isPastDue) {
+    return 'overdue';
+  } else {
+    return 'pending';
+  }
+}
+
+/**
+ * Returns current calendar month billing period, e.g. "October 2026"
+ */
+export function getCurrentBillingPeriod(): string {
+  const now = new Date();
+  const monthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June', 
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  return `${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+}
+
+/**
  * Fetches the entire unified tenant dashboard state from Supabase
  */
 export async function fetchTenantDashboardData(userId: string): Promise<ServiceResponse<TenantDashboardData>> {
@@ -85,8 +126,11 @@ export async function fetchTenantDashboardData(userId: string): Promise<ServiceR
           property: null,
           landlord: null,
           rentPayments: [],
+          paymentTransactions: [],
           utilityBills: [],
+          utilityTransactions: [],
           securityDeposit: null,
+          depositTransactions: [],
           documents: [],
           tickets: [],
           notifications: [],
@@ -109,6 +153,9 @@ export async function fetchTenantDashboardData(userId: string): Promise<ServiceR
       ticketsRes,
       notifsRes,
       activitiesRes,
+      rentTxnsRes,
+      utilityTxnsRes,
+      depositTxnsRes
     ] = await Promise.all([
       supabase
         .from('rent_payments')
@@ -153,15 +200,81 @@ export async function fetchTenantDashboardData(userId: string): Promise<ServiceR
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
         .limit(15),
+
+      supabase
+        .from('rent_payment_transactions')
+        .select('*')
+        .eq('tenancy_id', activeTenancy.id)
+        .order('payment_date', { ascending: false }),
+
+      supabase
+        .from('utility_payment_transactions')
+        .select('*')
+        .eq('tenancy_id', activeTenancy.id)
+        .order('payment_date', { ascending: false }),
+
+      supabase
+        .from('security_deposit_transactions')
+        .select('*')
+        .eq('tenancy_id', activeTenancy.id)
+        .order('created_at', { ascending: false })
     ]);
+
+    const rawPayments = (paymentsRes.data as RentPayment[]) || [];
+    const paymentTransactions = (rentTxnsRes.data || []) as import('../types').RentPaymentTransaction[];
+    const rawBills = (billsRes.data as UtilityBill[]) || [];
+    const utilityTransactions = (utilityTxnsRes.data || []) as import('../types').UtilityPaymentTransaction[];
+    const depositTransactions = (depositTxnsRes.data || []) as import('../types').SecurityDepositTransaction[];
+
+    // Dynamically derive payment status for rent obligations
+    const rentPayments = rawPayments.map(p => {
+      const pTxns = paymentTransactions.filter(t => t.rent_payment_id === p.id);
+      const validPaid = pTxns.length > 0
+        ? pTxns.filter(t => !t.is_reversal).reduce((sum, t) => sum + Number(t.amount || 0), 0)
+        : Number(p.amount_paid || 0);
+
+      const status = derivePaymentStatus(p.amount_due, validPaid, p.due_date);
+      return {
+        ...p,
+        amount_paid: validPaid,
+        status,
+        transactions: pTxns,
+      };
+    });
+
+    // Dynamically derive bill status
+    const utilityBills = rawBills.map(b => {
+      const uTxns = utilityTransactions.filter(t => t.utility_bill_id === b.id);
+      const validPaid = uTxns.length > 0
+        ? uTxns.filter(t => !t.is_reversal).reduce((sum, t) => sum + Number(t.amount || 0), 0)
+        : Number(b.amount_paid || (b.status === 'paid' ? b.amount : 0));
+
+      const status = derivePaymentStatus(b.amount, validPaid, b.due_date) as import('../types').UtilityStatus;
+      return {
+        ...b,
+        amount_paid: validPaid,
+        status,
+        transactions: uTxns,
+      };
+    });
+
+    const securityDeposit = depositRes.data
+      ? {
+          ...(depositRes.data as SecurityDeposit),
+          transactions: depositTransactions,
+        }
+      : null;
 
     const dashboardData: TenantDashboardData = {
       tenancy: activeTenancy,
       property: property || null,
       landlord: landlord || null,
-      rentPayments: (paymentsRes.data as RentPayment[]) || [],
-      utilityBills: (billsRes.data as UtilityBill[]) || [],
-      securityDeposit: (depositRes.data as SecurityDeposit) || null,
+      rentPayments,
+      paymentTransactions,
+      utilityBills,
+      utilityTransactions,
+      securityDeposit,
+      depositTransactions,
       documents: (docsRes.data as DbRentalDocument[]) || [],
       tickets: (ticketsRes.data as DbMaintenanceTicket[]) || [],
       notifications: (notifsRes.data as NotificationItem[]) || [],
@@ -197,43 +310,98 @@ export async function recordRentPayment(params: {
   try {
     const receiptNum = `RSH-INR-${Date.now().toString().slice(-6)}`;
     const nowIso = new Date().toISOString();
+    const effectiveDate = params.paymentDate || nowIso.split('T')[0];
 
-    const { data, error } = await supabase
+    // 1. Check if a rent payment obligation already exists for this tenancy and period
+    const { data: existingPayment } = await supabase
       .from('rent_payments')
-      .insert({
-        tenancy_id: params.tenancyId,
-        billing_period: params.billingPeriod,
-        amount_due: params.amountDue,
-        amount_paid: params.amountPaid,
-        due_date: params.paymentDate || nowIso.split('T')[0],
-        payment_date: nowIso,
-        payment_method: params.paymentMethod,
-        transaction_ref: params.transactionRef,
-        receipt_number: receiptNum,
-        status: params.amountPaid >= params.amountDue ? 'paid' : 'partially_paid',
-        notes: params.notes || 'Recorded via Tenant Portal',
-      })
-      .select()
-      .single();
+      .select('*')
+      .eq('tenancy_id', params.tenancyId)
+      .eq('billing_period', params.billingPeriod)
+      .maybeSingle();
 
-    if (error) {
-      return { data: null, error: error.message };
+    let targetRentPaymentId: string;
+    let newTotalPaid: number;
+    let newStatus: import('../types').PaymentStatus;
+
+    if (existingPayment) {
+      targetRentPaymentId = existingPayment.id;
+      newTotalPaid = Number(existingPayment.amount_paid || 0) + Number(params.amountPaid);
+      newStatus = derivePaymentStatus(existingPayment.amount_due, newTotalPaid, existingPayment.due_date);
+
+      await supabase
+        .from('rent_payments')
+        .update({
+          amount_paid: newTotalPaid,
+          status: newStatus,
+          payment_date: nowIso,
+          payment_method: params.paymentMethod,
+          transaction_ref: params.transactionRef,
+          updated_at: nowIso,
+        })
+        .eq('id', existingPayment.id);
+    } else {
+      newTotalPaid = Number(params.amountPaid);
+      newStatus = derivePaymentStatus(params.amountDue, newTotalPaid, effectiveDate);
+
+      const { data: inserted, error: insertErr } = await supabase
+        .from('rent_payments')
+        .insert({
+          tenancy_id: params.tenancyId,
+          billing_period: params.billingPeriod,
+          amount_due: params.amountDue,
+          amount_paid: newTotalPaid,
+          due_date: effectiveDate,
+          payment_date: nowIso,
+          payment_method: params.paymentMethod,
+          transaction_ref: params.transactionRef,
+          receipt_number: receiptNum,
+          status: newStatus,
+          notes: params.notes || 'Recorded via Tenant Portal',
+        })
+        .select()
+        .single();
+
+      if (insertErr) {
+        return { data: null, error: insertErr.message };
+      }
+      targetRentPaymentId = inserted.id;
     }
 
-    // Log user activity
+    // 2. Insert into rent_payment_transactions for audit trail
+    try {
+      await supabase
+        .from('rent_payment_transactions')
+        .insert({
+          rent_payment_id: targetRentPaymentId,
+          tenancy_id: params.tenancyId,
+          amount: params.amountPaid,
+          payment_method: params.paymentMethod,
+          payment_date: nowIso,
+          transaction_ref: params.transactionRef,
+          receipt_number: receiptNum,
+          recorded_by: params.userId,
+          notes: params.notes || 'Recorded by Tenant',
+        });
+    } catch (txnErr) {
+      console.warn('Could not insert into rent_payment_transactions (table pending migration?):', txnErr);
+    }
+
+    // 3. Log user activity
     await supabase.from('activity_logs').insert({
       user_id: params.userId,
       tenancy_id: params.tenancyId,
       action: 'Rent Payment Recorded',
       details: {
         amount: params.amountPaid,
+        total_paid: newTotalPaid,
         period: params.billingPeriod,
         method: params.paymentMethod,
         receipt: receiptNum,
       },
     });
 
-    // Create confirmation notification
+    // 4. Create confirmation notification
     await supabase.from('notifications').insert({
       user_id: params.userId,
       title: 'Payment Recorded Successfully',
@@ -241,7 +409,14 @@ export async function recordRentPayment(params: {
       notification_type: 'payment_received',
     });
 
-    return { data: data as RentPayment, error: null };
+    // Return the updated rent payment object
+    const { data: resultPayment } = await supabase
+      .from('rent_payments')
+      .select('*')
+      .eq('id', targetRentPaymentId)
+      .single();
+
+    return { data: resultPayment as RentPayment, error: null };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { data: null, error: msg };
@@ -373,6 +548,9 @@ export async function payUtilityBill(params: {
   userId: string;
   tenancyId: string;
   paymentRef?: string;
+  amountPaid?: number;
+  paymentMethod?: PaymentMethod;
+  notes?: string;
 }): Promise<ServiceResponse<UtilityBill>> {
   if (!isSupabaseConfigured) {
     return { data: null, error: 'Database not connected' };
@@ -381,13 +559,35 @@ export async function payUtilityBill(params: {
   try {
     const nowIso = new Date().toISOString();
     const effectiveRef = params.paymentRef || `UPI-PAY-${Math.floor(100000 + Math.random() * 900000)}`;
+    const receiptNo = `RSH-UTL-${Date.now().toString().slice(-6)}`;
 
+    // 1. Fetch current bill
+    const { data: bill, error: fetchErr } = await supabase
+      .from('utility_bills')
+      .select('*')
+      .eq('id', params.billId)
+      .single();
+
+    if (fetchErr || !bill) {
+      return { data: null, error: fetchErr?.message || 'Bill not found' };
+    }
+
+    const payAmount = params.amountPaid !== undefined && params.amountPaid > 0
+      ? Number(params.amountPaid)
+      : Math.max(0, Number(bill.amount) - Number(bill.amount_paid || 0));
+
+    const newAmountPaid = Number(bill.amount_paid || 0) + payAmount;
+    const newStatus = derivePaymentStatus(bill.amount, newAmountPaid, bill.due_date) as import('../types').UtilityStatus;
+
+    // 2. Update utility_bills
     const { data, error } = await supabase
       .from('utility_bills')
       .update({
-        status: 'paid',
+        amount_paid: newAmountPaid,
+        status: newStatus,
         payment_date: nowIso,
         payment_ref: effectiveRef,
+        updated_at: nowIso,
       })
       .eq('id', params.billId)
       .select()
@@ -397,14 +597,36 @@ export async function payUtilityBill(params: {
       return { data: null, error: error.message };
     }
 
-    // Log activity
+    // 3. Record transaction in utility_payment_transactions
+    try {
+      await supabase
+        .from('utility_payment_transactions')
+        .insert({
+          utility_bill_id: params.billId,
+          tenancy_id: params.tenancyId,
+          amount: payAmount,
+          payment_method: params.paymentMethod || 'UPI',
+          payment_date: nowIso,
+          transaction_ref: effectiveRef,
+          receipt_number: receiptNo,
+          recorded_by: params.userId,
+          notes: params.notes || 'Recorded via Tenant Portal',
+        });
+    } catch (txnErr) {
+      console.warn('Could not insert utility_payment_transactions:', txnErr);
+    }
+
+    // 4. Log activity
     await supabase.from('activity_logs').insert({
       user_id: params.userId,
       tenancy_id: params.tenancyId,
-      action: 'Utility Bill Settled',
+      action: 'Utility Bill Payment Recorded',
       details: {
         bill_id: params.billId,
-        ref: params.paymentRef,
+        utility_type: bill.utility_type,
+        amount_paid: payAmount,
+        total_paid: newAmountPaid,
+        ref: effectiveRef,
       },
     });
 

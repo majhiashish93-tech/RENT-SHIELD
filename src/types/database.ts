@@ -68,6 +68,24 @@ export type PaymentMethod =
 
 export type PaymentStatus = 'paid' | 'pending' | 'overdue' | 'partially_paid';
 
+export interface RentPaymentTransaction {
+  id: string;
+  rent_payment_id: string;
+  tenancy_id: string;
+  amount: number;
+  payment_method: PaymentMethod;
+  payment_date: string;
+  transaction_ref?: string;
+  receipt_number: string;
+  recorded_by: string;
+  notes?: string;
+  is_reversal: boolean;
+  reversal_reason?: string;
+  reversed_at?: string;
+  reversed_by?: string;
+  created_at: string;
+}
+
 export interface RentPayment {
   id: string;
   tenancy_id: string;
@@ -83,10 +101,29 @@ export interface RentPayment {
   notes?: string;
   created_at?: string;
   updated_at?: string;
+  transactions?: RentPaymentTransaction[];
 }
 
 export type UtilityType = 'electricity' | 'water' | 'maintenance' | 'piped_gas' | 'internet' | 'other';
-export type UtilityStatus = 'paid' | 'pending' | 'overdue';
+export type UtilityStatus = 'paid' | 'pending' | 'overdue' | 'partially_paid';
+
+export interface UtilityPaymentTransaction {
+  id: string;
+  utility_bill_id: string;
+  tenancy_id: string;
+  amount: number;
+  payment_method: PaymentMethod;
+  payment_date: string;
+  transaction_ref?: string;
+  receipt_number: string;
+  recorded_by: string;
+  notes?: string;
+  is_reversal: boolean;
+  reversal_reason?: string;
+  reversed_at?: string;
+  reversed_by?: string;
+  created_at: string;
+}
 
 export interface UtilityBill {
   id: string;
@@ -95,20 +132,38 @@ export interface UtilityBill {
   provider_name?: string;
   billing_period: string;
   amount: number;
+  amount_paid?: number;
   due_date: string;
   status: UtilityStatus;
   payment_date?: string;
   payment_ref?: string;
   created_at?: string;
+  updated_at?: string;
+  transactions?: UtilityPaymentTransaction[];
 }
 
 export interface DepositDeduction {
   reason: string;
   amount: number;
   date: string;
+  recorded_by?: string;
 }
 
 export type DepositStatus = 'held' | 'partially_returned' | 'fully_refunded' | 'disputed';
+export type DepositTransactionType = 'deposit_received' | 'deduction' | 'refund';
+
+export interface SecurityDepositTransaction {
+  id: string;
+  security_deposit_id: string;
+  tenancy_id: string;
+  transaction_type: DepositTransactionType;
+  amount: number;
+  reason?: string;
+  payment_method?: string;
+  transaction_ref?: string;
+  recorded_by: string;
+  created_at: string;
+}
 
 export interface SecurityDeposit {
   id: string;
@@ -121,6 +176,7 @@ export interface SecurityDeposit {
   bank_guarantee_ref?: string;
   created_at?: string;
   updated_at?: string;
+  transactions?: SecurityDepositTransaction[];
 }
 
 export type DbDocumentType = 
@@ -194,8 +250,11 @@ export interface TenantDashboardData {
   property: Property | null;
   landlord: UserProfile | null;
   rentPayments: RentPayment[];
+  paymentTransactions: RentPaymentTransaction[];
   utilityBills: UtilityBill[];
+  utilityTransactions: UtilityPaymentTransaction[];
   securityDeposit: SecurityDeposit | null;
+  depositTransactions: SecurityDepositTransaction[];
   documents: DbRentalDocument[];
   tickets: DbMaintenanceTicket[];
   notifications: NotificationItem[];
@@ -205,7 +264,14 @@ export interface TenantDashboardData {
 export interface LandlordStats {
   totalCollectedCurrentMonth: number;
   totalOutstandingCurrentMonth: number;
+  totalRentDueCurrentMonth: number;
+  totalOverdueAmount: number;
+  overdueCount: number;
+  totalUtilitiesPending: number;
   totalSecurityDeposits: number;
+  totalDepositsHeld: number;
+  totalDepositsDeducted: number;
+  totalDepositsRefunded: number;
   occupancyRate: number;
   totalProperties: number;
   totalUnits: number;
@@ -245,7 +311,11 @@ export interface LandlordDashboardData {
   tenancies: Tenancy[];
   invitations: TenancyInvitation[];
   payments: RentPayment[];
+  paymentTransactions: RentPaymentTransaction[];
   utilityBills: UtilityBill[];
+  utilityTransactions: UtilityPaymentTransaction[];
+  securityDeposits: SecurityDeposit[];
+  depositTransactions: SecurityDepositTransaction[];
   tickets: DbMaintenanceTicket[];
   documents: DbRentalDocument[];
   notifications: NotificationItem[];

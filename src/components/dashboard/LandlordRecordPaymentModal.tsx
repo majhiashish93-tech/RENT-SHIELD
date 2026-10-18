@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Receipt, Loader2 } from 'lucide-react';
 import type { Tenancy, PaymentMethod } from '../../types';
+import { formatINR } from '../../services/tenantService';
 
 interface LandlordRecordPaymentModalProps {
   isOpen: boolean;
@@ -141,6 +142,18 @@ export const LandlordRecordPaymentModal: React.FC<LandlordRecordPaymentModalProp
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="p-3 bg-slate-50 dark:bg-navy-850 rounded-xl border border-slate-200 dark:border-navy-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-1">
+            <div className="flex justify-between font-medium">
+              <span>Standard Monthly Rent:</span>
+              <span className="font-bold text-slate-900 dark:text-white">
+                {formatINR(tenancies.find(t => t.id === currentEffectiveTenancyId)?.rent_amount || 0)}
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400">
+              Note: This is an application record of rent acknowledged by the landlord. RentShield records this entry for tenancy ledger bookkeeping and does not process bank transactions automatically.
+            </p>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

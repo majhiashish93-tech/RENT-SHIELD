@@ -368,6 +368,7 @@ function AppContent() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onViewDocument={handleViewDocument}
+          onOpenReceipt={handleOpenReceipt}
         />
         <DocumentViewerModal
           isOpen={documentModalOpen}

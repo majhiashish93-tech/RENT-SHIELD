@@ -6,8 +6,11 @@ import type {
   Tenancy,
   TenancyInvitation,
   RentPayment,
+  RentPaymentTransaction,
   UtilityBill,
+  UtilityPaymentTransaction,
   SecurityDeposit,
+  SecurityDepositTransaction,
   DbRentalDocument,
   DbMaintenanceTicket,
   NotificationItem,
@@ -16,9 +19,10 @@ import type {
   PaymentMethod,
   TicketStatus,
   UtilityType,
+  UtilityStatus,
   DbDocumentType
 } from '../types';
-import { formatINR, formatDateIN } from './tenantService';
+import { formatINR, formatDateIN, derivePaymentStatus, getCurrentBillingPeriod } from './tenantService';
 
 export interface ServiceResponse<T> {
   data: T | null;
@@ -50,7 +54,6 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
 
     // Empty state if landlord has no properties
     if (properties.length === 0) {
-      // Also check if any invitations exist even with 0 properties
       let emptyInvitations: TenancyInvitation[] = [];
       try {
         const { data: invRows } = await supabase
@@ -70,7 +73,11 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
           tenancies: [],
           invitations: emptyInvitations,
           payments: [],
+          paymentTransactions: [],
           utilityBills: [],
+          utilityTransactions: [],
+          securityDeposits: [],
+          depositTransactions: [],
           tickets: [],
           documents: [],
           notifications: [],
@@ -78,7 +85,14 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
           stats: {
             totalCollectedCurrentMonth: 0,
             totalOutstandingCurrentMonth: 0,
+            totalRentDueCurrentMonth: 0,
+            totalOverdueAmount: 0,
+            overdueCount: 0,
+            totalUtilitiesPending: 0,
             totalSecurityDeposits: 0,
+            totalDepositsHeld: 0,
+            totalDepositsDeducted: 0,
+            totalDepositsRefunded: 0,
             occupancyRate: 0,
             totalProperties: 0,
             totalUnits: 0,
@@ -92,7 +106,7 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
 
     const propertyIds = properties.map(p => p.id);
 
-    // 2. Fetch units for all these properties (graceful if table is pending migration)
+    // 2. Fetch units for all these properties
     let units: PropertyUnit[] = [];
     try {
       const { data: unitsData, error: unitsErr } = await supabase
@@ -105,7 +119,6 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
         units = unitsData as PropertyUnit[];
       }
     } catch {
-      // Table might not exist yet before migration
       units = [];
     }
 
@@ -129,13 +142,25 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
 
     // 4. Parallel fetch related data if tenancies exist
     let payments: RentPayment[] = [];
+    let paymentTransactions: RentPaymentTransaction[] = [];
     let utilityBills: UtilityBill[] = [];
+    let utilityTransactions: UtilityPaymentTransaction[] = [];
     let securityDeposits: SecurityDeposit[] = [];
+    let depositTransactions: SecurityDepositTransaction[] = [];
     let tickets: DbMaintenanceTicket[] = [];
     let documents: DbRentalDocument[] = [];
 
     if (tenancyIds.length > 0) {
-      const [paymentsRes, billsRes, depositsRes, ticketsRes, docsRes] = await Promise.all([
+      const [
+        paymentsRes, 
+        billsRes, 
+        depositsRes, 
+        ticketsRes, 
+        docsRes, 
+        rentTxnsRes, 
+        utilityTxnsRes, 
+        depositTxnsRes
+      ] = await Promise.all([
         supabase
           .from('rent_payments')
           .select('*')
@@ -164,13 +189,71 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
           .select('*')
           .in('tenancy_id', tenancyIds)
           .order('upload_date', { ascending: false }),
+
+        supabase
+          .from('rent_payment_transactions')
+          .select('*')
+          .in('tenancy_id', tenancyIds)
+          .order('payment_date', { ascending: false }),
+
+        supabase
+          .from('utility_payment_transactions')
+          .select('*')
+          .in('tenancy_id', tenancyIds)
+          .order('payment_date', { ascending: false }),
+
+        supabase
+          .from('security_deposit_transactions')
+          .select('*')
+          .in('tenancy_id', tenancyIds)
+          .order('created_at', { ascending: false }),
       ]);
 
-      payments = (paymentsRes.data as RentPayment[]) || [];
-      utilityBills = (billsRes.data as UtilityBill[]) || [];
-      securityDeposits = (depositsRes.data as SecurityDeposit[]) || [];
+      const rawPayments = (paymentsRes.data as RentPayment[]) || [];
+      paymentTransactions = (rentTxnsRes.data || []) as RentPaymentTransaction[];
+      const rawBills = (billsRes.data as UtilityBill[]) || [];
+      utilityTransactions = (utilityTxnsRes.data || []) as UtilityPaymentTransaction[];
+      const rawDeposits = (depositsRes.data as SecurityDeposit[]) || [];
+      depositTransactions = (depositTxnsRes.data || []) as SecurityDepositTransaction[];
       tickets = (ticketsRes.data as DbMaintenanceTicket[]) || [];
       documents = (docsRes.data as DbRentalDocument[]) || [];
+
+      // Dynamically derive rent obligation payment status
+      payments = rawPayments.map(p => {
+        const pTxns = paymentTransactions.filter(t => t.rent_payment_id === p.id);
+        const validPaid = pTxns.length > 0
+          ? pTxns.filter(t => !t.is_reversal).reduce((sum, t) => sum + Number(t.amount || 0), 0)
+          : Number(p.amount_paid || 0);
+
+        const status = derivePaymentStatus(p.amount_due, validPaid, p.due_date);
+        return {
+          ...p,
+          amount_paid: validPaid,
+          status,
+          transactions: pTxns,
+        };
+      });
+
+      // Dynamically derive utility bill status
+      utilityBills = rawBills.map(b => {
+        const uTxns = utilityTransactions.filter(t => t.utility_bill_id === b.id);
+        const validPaid = uTxns.length > 0
+          ? uTxns.filter(t => !t.is_reversal).reduce((sum, t) => sum + Number(t.amount || 0), 0)
+          : Number(b.amount_paid || (b.status === 'paid' ? b.amount : 0));
+
+        const status = derivePaymentStatus(b.amount, validPaid, b.due_date) as UtilityStatus;
+        return {
+          ...b,
+          amount_paid: validPaid,
+          status,
+          transactions: uTxns,
+        };
+      });
+
+      securityDeposits = rawDeposits.map(d => ({
+        ...d,
+        transactions: depositTransactions.filter(t => t.security_deposit_id === d.id),
+      }));
     }
 
     // 5. Notifications, activity logs and invitations for landlord
@@ -207,27 +290,43 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
     // 6. Calculate real statistics from database records
     const now = new Date();
     const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const currentBillingPeriod = getCurrentBillingPeriod();
 
-    // Total collected this month
-    const totalCollectedCurrentMonth = payments
-      .filter(p => (p.status === 'paid' || p.status === 'partially_paid') && (p.payment_date?.startsWith(currentMonthPrefix) || p.billing_period?.toLowerCase().includes('october')))
-      .reduce((sum, p) => sum + (Number(p.amount_paid) || 0), 0);
+    // Total collected this month: sum of non-reversed rent transactions in current month
+    const totalCollectedCurrentMonth = paymentTransactions.length > 0
+      ? paymentTransactions
+          .filter(t => !t.is_reversal && (t.payment_date?.startsWith(currentMonthPrefix) || t.created_at?.startsWith(currentMonthPrefix)))
+          .reduce((sum, t) => sum + Number(t.amount || 0), 0)
+      : payments
+          .filter(p => (p.status === 'paid' || p.status === 'partially_paid') && (p.payment_date?.startsWith(currentMonthPrefix) || p.billing_period?.toLowerCase() === currentBillingPeriod.toLowerCase()))
+          .reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
 
-    // Active tenancies
+    // Active tenancies & occupancy
     const activeTenancies = tenancies.filter(t => t.status === 'active');
     const occupiedUnitsCount = activeTenancies.length;
     const totalUnitsCount = Math.max(units.length, properties.length);
     const occupancyRate = totalUnitsCount > 0 ? Math.round((occupiedUnitsCount / totalUnitsCount) * 100) : 0;
 
-    // Total expected rent for active tenancies
-    const totalExpectedRent = activeTenancies.reduce((sum, t) => sum + (Number(t.rent_amount) || 0), 0);
-    const totalOutstandingCurrentMonth = Math.max(0, totalExpectedRent - totalCollectedCurrentMonth);
+    // Total expected rent for active tenancies this month
+    const totalRentDueCurrentMonth = activeTenancies.reduce((sum, t) => sum + (Number(t.rent_amount) || 0), 0);
+    const totalOutstandingCurrentMonth = Math.max(0, totalRentDueCurrentMonth - totalCollectedCurrentMonth);
 
-    // Security deposits held
-    const totalSecurityDeposits = securityDeposits.reduce(
-      (sum, d) => sum + (Number(d.deposit_amount) - Number(d.amount_returned || 0)),
-      0
-    ) || properties.reduce((sum, p) => sum + (Number(p.security_deposit) || 0), 0);
+    // Overdue calculations
+    const overduePayments = payments.filter(p => p.status === 'overdue');
+    const overdueCount = overduePayments.length;
+    const totalOverdueAmount = overduePayments.reduce((sum, p) => sum + Math.max(0, Number(p.amount_due) - Number(p.amount_paid)), 0);
+
+    // Utility pending
+    const totalUtilitiesPending = utilityBills
+      .filter(b => b.status !== 'paid')
+      .reduce((sum, b) => sum + Math.max(0, Number(b.amount) - Number(b.amount_paid || 0)), 0);
+
+    // Security deposit figures
+    const totalSecurityDeposits = securityDeposits.reduce((sum, d) => sum + Number(d.deposit_amount || 0), 0)
+      || properties.reduce((sum, p) => sum + Number(p.security_deposit || 0), 0);
+    const totalDepositsDeducted = securityDeposits.reduce((sum, d) => sum + Number(d.deductions_amount || 0), 0);
+    const totalDepositsRefunded = securityDeposits.reduce((sum, d) => sum + Number(d.amount_returned || 0), 0);
+    const totalDepositsHeld = Math.max(0, totalSecurityDeposits - totalDepositsDeducted - totalDepositsRefunded);
 
     // Active tickets
     const activeTicketsCount = tickets.filter(t => t.status !== 'Resolved').length;
@@ -238,7 +337,11 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
       tenancies,
       invitations,
       payments,
+      paymentTransactions,
       utilityBills,
+      utilityTransactions,
+      securityDeposits,
+      depositTransactions,
       tickets,
       documents,
       notifications,
@@ -246,7 +349,14 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
       stats: {
         totalCollectedCurrentMonth,
         totalOutstandingCurrentMonth,
+        totalRentDueCurrentMonth,
+        totalOverdueAmount,
+        overdueCount,
+        totalUtilitiesPending,
         totalSecurityDeposits,
+        totalDepositsHeld,
+        totalDepositsDeducted,
+        totalDepositsRefunded,
         occupancyRate,
         totalProperties: properties.length,
         totalUnits: totalUnitsCount,
@@ -556,43 +666,98 @@ export async function recordLandlordPayment(params: {
   try {
     const receiptNum = `RSH-RCP-${Date.now().toString().slice(-6)}`;
     const nowIso = new Date().toISOString();
+    const effectiveDate = params.paymentDate || nowIso.split('T')[0];
 
-    const { data, error } = await supabase
+    // 1. Check if an existing obligation exists for (tenancyId, billingPeriod)
+    const { data: existingPayment } = await supabase
       .from('rent_payments')
-      .insert({
-        tenancy_id: params.tenancyId,
-        billing_period: params.billingPeriod,
-        amount_due: params.amountDue,
-        amount_paid: params.amountPaid,
-        due_date: params.paymentDate || nowIso.split('T')[0],
-        payment_date: nowIso,
-        payment_method: params.paymentMethod,
-        transaction_ref: params.transactionRef || 'MANUAL-RECONCILED',
-        receipt_number: receiptNum,
-        status: params.amountPaid >= params.amountDue ? 'paid' : 'partially_paid',
-        notes: params.notes || 'Recorded by Landlord',
-      })
-      .select()
-      .single();
+      .select('*')
+      .eq('tenancy_id', params.tenancyId)
+      .eq('billing_period', params.billingPeriod)
+      .maybeSingle();
 
-    if (error) {
-      return { data: null, error: error.message };
+    let targetRentPaymentId: string;
+    let newTotalPaid: number;
+    let newStatus: import('../types').PaymentStatus;
+
+    if (existingPayment) {
+      targetRentPaymentId = existingPayment.id;
+      newTotalPaid = Number(existingPayment.amount_paid || 0) + Number(params.amountPaid);
+      newStatus = derivePaymentStatus(existingPayment.amount_due, newTotalPaid, existingPayment.due_date);
+
+      await supabase
+        .from('rent_payments')
+        .update({
+          amount_paid: newTotalPaid,
+          status: newStatus,
+          payment_date: nowIso,
+          payment_method: params.paymentMethod,
+          transaction_ref: params.transactionRef || 'MANUAL-RECONCILED',
+          updated_at: nowIso,
+        })
+        .eq('id', existingPayment.id);
+    } else {
+      newTotalPaid = Number(params.amountPaid);
+      newStatus = derivePaymentStatus(params.amountDue, newTotalPaid, effectiveDate);
+
+      const { data: inserted, error: insertErr } = await supabase
+        .from('rent_payments')
+        .insert({
+          tenancy_id: params.tenancyId,
+          billing_period: params.billingPeriod,
+          amount_due: params.amountDue,
+          amount_paid: newTotalPaid,
+          due_date: effectiveDate,
+          payment_date: nowIso,
+          payment_method: params.paymentMethod,
+          transaction_ref: params.transactionRef || 'MANUAL-RECONCILED',
+          receipt_number: receiptNum,
+          status: newStatus,
+          notes: params.notes || 'Recorded by Landlord',
+        })
+        .select()
+        .single();
+
+      if (insertErr) {
+        return { data: null, error: insertErr.message };
+      }
+      targetRentPaymentId = inserted.id;
     }
 
-    // Log activity
+    // 2. Insert into rent_payment_transactions for audit trail
+    try {
+      await supabase
+        .from('rent_payment_transactions')
+        .insert({
+          rent_payment_id: targetRentPaymentId,
+          tenancy_id: params.tenancyId,
+          amount: params.amountPaid,
+          payment_method: params.paymentMethod,
+          payment_date: nowIso,
+          transaction_ref: params.transactionRef || 'MANUAL-RECONCILED',
+          receipt_number: receiptNum,
+          recorded_by: params.landlordId,
+          notes: params.notes || 'Recorded by Landlord',
+        });
+    } catch (txnErr) {
+      console.warn('Could not insert into rent_payment_transactions:', txnErr);
+    }
+
+    // 3. Log activity
     await supabase.from('activity_logs').insert({
       user_id: params.landlordId,
       tenancy_id: params.tenancyId,
       action: 'Payment Reconciled',
       details: {
         amount: params.amountPaid,
+        total_paid: newTotalPaid,
         period: params.billingPeriod,
         method: params.paymentMethod,
         receipt: receiptNum,
       },
     });
 
-    // Notify tenant that payment was recorded
+    // 4. Notify tenant that payment was recorded
     if (params.tenantId) {
       await supabase.from('notifications').insert({
         user_id: params.tenantId,
@@ -601,6 +766,429 @@ export async function recordLandlordPayment(params: {
         notification_type: 'payment_received',
       });
     }
+
+    const { data: resultPayment } = await supabase
+      .from('rent_payments')
+      .select('*')
+      .eq('id', targetRentPaymentId)
+      .single();
+
+    return { data: resultPayment as RentPayment, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Reverse/Correct a recorded payment transaction while preserving audit history
+ */
+export async function reversePaymentTransaction(params: {
+  landlordId: string;
+  tenancyId: string;
+  transactionId: string;
+  reversalReason: string;
+  rentPaymentId: string;
+}): Promise<ServiceResponse<boolean>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+
+    // 1. Mark transaction as reversed
+    const { error: revErr } = await supabase
+      .from('rent_payment_transactions')
+      .update({
+        is_reversal: true,
+        reversal_reason: params.reversalReason,
+        reversed_at: nowIso,
+        reversed_by: params.landlordId,
+      })
+      .eq('id', params.transactionId);
+
+    if (revErr) {
+      return { data: null, error: revErr.message };
+    }
+
+    // 2. Fetch remaining non-reversed transactions for this obligation
+    const { data: activeTxns } = await supabase
+      .from('rent_payment_transactions')
+      .select('amount')
+      .eq('rent_payment_id', params.rentPaymentId)
+      .eq('is_reversal', false);
+
+    const newTotalPaid = (activeTxns || []).reduce((sum, t) => sum + Number(t.amount || 0), 0);
+
+    // 3. Fetch parent obligation to update status
+    const { data: parentPayment } = await supabase
+      .from('rent_payments')
+      .select('*')
+      .eq('id', params.rentPaymentId)
+      .single();
+
+    if (parentPayment) {
+      const newStatus = derivePaymentStatus(parentPayment.amount_due, newTotalPaid, parentPayment.due_date);
+      await supabase
+        .from('rent_payments')
+        .update({
+          amount_paid: newTotalPaid,
+          status: newStatus,
+          updated_at: nowIso,
+        })
+        .eq('id', params.rentPaymentId);
+    }
+
+    // 4. Log activity
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      tenancy_id: params.tenancyId,
+      action: 'Payment Reversed',
+      details: {
+        transaction_id: params.transactionId,
+        reason: params.reversalReason,
+        new_total_paid: newTotalPaid,
+      },
+    });
+
+    return { data: true, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Record a security deposit deduction
+ */
+export async function recordSecurityDepositDeduction(params: {
+  landlordId: string;
+  tenancyId: string;
+  depositId: string;
+  amount: number;
+  reason: string;
+}): Promise<ServiceResponse<SecurityDeposit>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+
+    const { data: deposit, error: fetchErr } = await supabase
+      .from('security_deposits')
+      .select('*')
+      .eq('id', params.depositId)
+      .single();
+
+    if (fetchErr || !deposit) {
+      return { data: null, error: fetchErr?.message || 'Deposit record not found' };
+    }
+
+    const available = Number(deposit.deposit_amount) - Number(deposit.deductions_amount || 0) - Number(deposit.amount_returned || 0);
+    if (params.amount > available) {
+      return { data: null, error: `Deduction amount (₹${params.amount}) exceeds available deposit balance (₹${available})` };
+    }
+
+    const newDeductions = Number(deposit.deductions_amount || 0) + Number(params.amount);
+    const newStatus = (newDeductions + Number(deposit.amount_returned || 0)) >= Number(deposit.deposit_amount)
+      ? 'fully_refunded'
+      : 'partially_returned';
+
+    const deductionEntry = {
+      amount: params.amount,
+      reason: params.reason,
+      date: nowIso.split('T')[0],
+      recorded_by: params.landlordId,
+    };
+
+    const existingRecords = Array.isArray(deposit.deduction_records) ? deposit.deduction_records : [];
+
+    const { data: updatedDeposit, error: updateErr } = await supabase
+      .from('security_deposits')
+      .update({
+        deductions_amount: newDeductions,
+        deduction_records: [...existingRecords, deductionEntry],
+        status: newStatus,
+        updated_at: nowIso,
+      })
+      .eq('id', params.depositId)
+      .select()
+      .single();
+
+    if (updateErr) {
+      return { data: null, error: updateErr.message };
+    }
+
+    try {
+      await supabase
+        .from('security_deposit_transactions')
+        .insert({
+          security_deposit_id: params.depositId,
+          tenancy_id: params.tenancyId,
+          transaction_type: 'deduction',
+          amount: params.amount,
+          reason: params.reason,
+          recorded_by: params.landlordId,
+        });
+    } catch (txnErr) {
+      console.warn('Could not insert security_deposit_transactions:', txnErr);
+    }
+
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      tenancy_id: params.tenancyId,
+      action: 'Deposit Deduction Recorded',
+      details: {
+        amount: params.amount,
+        reason: params.reason,
+        remaining_balance: available - params.amount,
+      },
+    });
+
+    return { data: updatedDeposit as SecurityDeposit, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Record a security deposit refund disbursement
+ */
+export async function recordSecurityDepositRefund(params: {
+  landlordId: string;
+  tenancyId: string;
+  depositId: string;
+  amount: number;
+  paymentMethod: PaymentMethod;
+  transactionRef?: string;
+  notes?: string;
+}): Promise<ServiceResponse<SecurityDeposit>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+
+    const { data: deposit, error: fetchErr } = await supabase
+      .from('security_deposits')
+      .select('*')
+      .eq('id', params.depositId)
+      .single();
+
+    if (fetchErr || !deposit) {
+      return { data: null, error: fetchErr?.message || 'Deposit record not found' };
+    }
+
+    const available = Number(deposit.deposit_amount) - Number(deposit.deductions_amount || 0) - Number(deposit.amount_returned || 0);
+    if (params.amount > available) {
+      return { data: null, error: `Refund amount (₹${params.amount}) exceeds remaining deposit balance (₹${available})` };
+    }
+
+    const newReturned = Number(deposit.amount_returned || 0) + Number(params.amount);
+    const newStatus = (newReturned + Number(deposit.deductions_amount || 0)) >= Number(deposit.deposit_amount)
+      ? 'fully_refunded'
+      : 'partially_returned';
+
+    const { data: updatedDeposit, error: updateErr } = await supabase
+      .from('security_deposits')
+      .update({
+        amount_returned: newReturned,
+        status: newStatus,
+        updated_at: nowIso,
+      })
+      .eq('id', params.depositId)
+      .select()
+      .single();
+
+    if (updateErr) {
+      return { data: null, error: updateErr.message };
+    }
+
+    try {
+      await supabase
+        .from('security_deposit_transactions')
+        .insert({
+          security_deposit_id: params.depositId,
+          tenancy_id: params.tenancyId,
+          transaction_type: 'refund',
+          amount: params.amount,
+          reason: params.notes || 'Security deposit refund disbursement',
+          payment_method: params.paymentMethod,
+          transaction_ref: params.transactionRef || 'MANUAL-REFUND',
+          recorded_by: params.landlordId,
+        });
+    } catch (txnErr) {
+      console.warn('Could not insert security_deposit_transactions:', txnErr);
+    }
+
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      tenancy_id: params.tenancyId,
+      action: 'Deposit Refund Recorded',
+      details: {
+        amount: params.amount,
+        method: params.paymentMethod,
+        ref: params.transactionRef,
+        remaining_balance: available - params.amount,
+      },
+    });
+
+    return { data: updatedDeposit as SecurityDeposit, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Record a payment on a utility bill by the Landlord
+ */
+export async function recordLandlordUtilityPayment(params: {
+  landlordId: string;
+  tenancyId: string;
+  billId: string;
+  amountPaid?: number;
+  paymentMethod: PaymentMethod;
+  transactionRef?: string;
+  notes?: string;
+}): Promise<ServiceResponse<UtilityBill>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const nowIso = new Date().toISOString();
+    const effectiveRef = params.transactionRef || `UTL-REC-${Date.now().toString().slice(-6)}`;
+    const receiptNo = `RSH-UTL-${Date.now().toString().slice(-6)}`;
+
+    const { data: bill, error: fetchErr } = await supabase
+      .from('utility_bills')
+      .select('*')
+      .eq('id', params.billId)
+      .single();
+
+    if (fetchErr || !bill) {
+      return { data: null, error: fetchErr?.message || 'Bill not found' };
+    }
+
+    const payAmount = params.amountPaid !== undefined && params.amountPaid > 0
+      ? Number(params.amountPaid)
+      : Math.max(0, Number(bill.amount) - Number(bill.amount_paid || 0));
+
+    const newAmountPaid = Number(bill.amount_paid || 0) + payAmount;
+    const newStatus = derivePaymentStatus(bill.amount, newAmountPaid, bill.due_date) as UtilityStatus;
+
+    const { data, error } = await supabase
+      .from('utility_bills')
+      .update({
+        amount_paid: newAmountPaid,
+        status: newStatus,
+        payment_date: nowIso,
+        payment_ref: effectiveRef,
+        updated_at: nowIso,
+      })
+      .eq('id', params.billId)
+      .select()
+      .single();
+
+    if (error) {
+      return { data: null, error: error.message };
+    }
+
+    try {
+      await supabase
+        .from('utility_payment_transactions')
+        .insert({
+          utility_bill_id: params.billId,
+          tenancy_id: params.tenancyId,
+          amount: payAmount,
+          payment_method: params.paymentMethod,
+          payment_date: nowIso,
+          transaction_ref: effectiveRef,
+          receipt_number: receiptNo,
+          recorded_by: params.landlordId,
+          notes: params.notes || 'Recorded by Landlord',
+        });
+    } catch (txnErr) {
+      console.warn('Could not insert utility_payment_transactions:', txnErr);
+    }
+
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      tenancy_id: params.tenancyId,
+      action: 'Utility Bill Payment Reconciled',
+      details: {
+        bill_id: params.billId,
+        utility_type: bill.utility_type,
+        amount_paid: payAmount,
+        total_paid: newAmountPaid,
+        receipt: receiptNo,
+      },
+    });
+
+    return { data: data as UtilityBill, error: null };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { data: null, error: msg };
+  }
+}
+
+/**
+ * Create a new monthly rent obligation manually
+ */
+export async function createMonthlyRentObligation(params: {
+  landlordId: string;
+  tenancyId: string;
+  billingPeriod: string;
+  amountDue: number;
+  dueDate: string;
+}): Promise<ServiceResponse<RentPayment>> {
+  if (!isSupabaseConfigured) {
+    return { data: null, error: 'Database not connected' };
+  }
+
+  try {
+    const receiptNum = `INV-${Date.now().toString().slice(-6)}`;
+    const nowIso = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from('rent_payments')
+      .insert({
+        tenancy_id: params.tenancyId,
+        billing_period: params.billingPeriod.trim(),
+        amount_due: params.amountDue,
+        amount_paid: 0,
+        due_date: params.dueDate,
+        status: derivePaymentStatus(params.amountDue, 0, params.dueDate),
+        receipt_number: receiptNum,
+        notes: 'Monthly Rent Obligation Invoiced',
+        created_at: nowIso,
+        updated_at: nowIso,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      if (error.code === '23505') {
+        return { data: null, error: `A rent obligation for ${params.billingPeriod} already exists for this tenancy.` };
+      }
+      return { data: null, error: error.message };
+    }
+
+    await supabase.from('activity_logs').insert({
+      user_id: params.landlordId,
+      tenancy_id: params.tenancyId,
+      action: 'Rent Obligation Invoiced',
+      details: {
+        period: params.billingPeriod,
+        amount: params.amountDue,
+        due_date: params.dueDate,
+      },
+    });
 
     return { data: data as RentPayment, error: null };
   } catch (err: unknown) {

@@ -48,6 +48,7 @@ import { SubmitTicketModal } from './SubmitTicketModal';
 import { UploadDocumentModal } from './UploadDocumentModal';
 import { RegisterRentalModal } from './RegisterRentalModal';
 import { TenantEmptyState } from './TenantEmptyState';
+import { PayUtilityBillModal } from './PayUtilityBillModal';
 
 interface TenantDashboardProps {
   onBackToHome: () => void;
@@ -83,6 +84,8 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
   const [documentModalOpen, setDocumentModalOpen] = useState(false);
   const [registerRentalModalOpen, setRegisterRentalModalOpen] = useState(false);
+  const [payUtilityModalOpen, setPayUtilityModalOpen] = useState(false);
+  const [selectedBillForPayment, setSelectedBillForPayment] = useState<UtilityBill | null>(null);
   const [editNameOpen, setEditNameOpen] = useState(false);
   const [newName, setNewName] = useState(profile?.full_name || '');
   const [isUpdatingName, setIsUpdatingName] = useState(false);
@@ -226,18 +229,35 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
     return { success: true };
   };
 
-  const handlePayBill = async (bill: UtilityBill) => {
+  const handlePayBill = (bill: UtilityBill) => {
+    setSelectedBillForPayment(bill);
+    setPayUtilityModalOpen(true);
+  };
+
+  const handlePayUtilitySubmit = async (params: {
+    billId: string;
+    amountPaid: number;
+    paymentMethod: PaymentMethod;
+    transactionRef: string;
+    notes?: string;
+  }) => {
     if (!user?.id || !dashboardData?.tenancy) return;
     const res = await payUtilityBill({
-      billId: bill.id,
+      billId: params.billId,
       userId: user.id,
       tenancyId: dashboardData.tenancy.id,
+      amountPaid: params.amountPaid,
+      paymentMethod: params.paymentMethod,
+      paymentRef: params.transactionRef,
+      notes: params.notes,
     });
     if (res.error) {
       showToast(`Error settling bill: ${res.error}`);
     } else {
       await loadData();
-      showToast(`${bill.utility_type.toUpperCase()} bill settled (${formatINR(bill.amount)})`);
+      showToast(`Utility payment of ${formatINR(params.amountPaid)} recorded with receipt.`);
+      setPayUtilityModalOpen(false);
+      setSelectedBillForPayment(null);
     }
   };
 
@@ -683,14 +703,26 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                                 {record.receipt_number ? (
                                   <button
                                     onClick={() => onOpenReceipt({
+                                      id: record.id,
                                       month: record.billing_period,
                                       rentAmount: record.amount_paid,
                                       utilityAmount: 0,
                                       total: record.amount_paid,
                                       dueDate: record.due_date,
-                                      status: record.status === 'paid' ? 'Paid' : 'Upcoming',
+                                      status: record.status === 'paid' ? 'Paid' : record.status === 'partially_paid' ? 'Partially Paid' : record.status === 'overdue' ? 'Overdue' : 'Upcoming',
                                       receiptId: record.receipt_number || 'RSH-RECEIPT',
                                       paymentMethod: record.payment_method || 'UPI',
+                                      propertyName: property?.name || 'Property',
+                                      unitNumber: property?.unit_number || 'Unit 1',
+                                      address: property?.address ? `${property.address}, ${property.city || ''}` : 'Rental Unit Address',
+                                      tenantName: displayName,
+                                      tenantEmail: displayEmail,
+                                      landlordName: landlord?.full_name || 'Landlord',
+                                      landlordEmail: landlord?.email || '',
+                                      paymentDate: record.payment_date ? formatDateIN(record.payment_date) : undefined,
+                                      transactionRef: record.transaction_ref,
+                                      notes: record.notes,
+                                      recordedBy: 'Tenant / Landlord Record',
                                     })}
                                     className="inline-flex items-center gap-1 text-teal-600 dark:text-teal-400 hover:underline font-bold text-xs"
                                   >
@@ -970,21 +1002,28 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                     </div>
                     <div>
                       <h3 className="font-bold text-base text-slate-900 dark:text-white">
-                        Deposit Escrow Vault
+                        Security Deposit Custody &amp; Returns
                       </h3>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Tenancy Act compliant escrow custody with transparent deduction records
+                        Tenancy agreement deposit ledger tracking original funds held, itemized deductions, and return disbursements
                       </p>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-navy-800">
+                  <div className="mb-4 p-3 rounded-xl bg-slate-50 dark:bg-navy-950/70 border border-slate-200 dark:border-navy-800 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-teal-500 shrink-0" />
+                    <span>
+                      <strong>Custody Disclosure:</strong> Security deposits are held directly by the property owner under your rental contract terms. RentShield tracks an unalterable audit ledger of all recorded deductions and refunds.
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-slate-100 dark:border-navy-800">
                     <div className="p-4 rounded-xl bg-slate-50 dark:bg-navy-950">
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Initial Escrow Deposit</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Initial Deposit</p>
                       <p className="text-xl font-bold text-slate-900 dark:text-white mt-1">
                         {formatINR(deposit?.deposit_amount ?? (property?.security_deposit || 0))}
                       </p>
-                      <p className="text-[10px] text-teal-500 mt-0.5">Government compliant lock-in</p>
+                      <p className="text-[10px] text-teal-500 mt-0.5">Lease agreement baseline</p>
                     </div>
 
                     <div className="p-4 rounded-xl bg-slate-50 dark:bg-navy-950">
@@ -992,16 +1031,24 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                       <p className="text-xl font-bold text-rose-600 dark:text-rose-400 mt-1">
                         {formatINR(deposit?.deductions_amount || 0)}
                       </p>
-                      <p className="text-[10px] text-slate-400 mt-0.5">Zero arbitrary deductions</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Itemized damage deductions</p>
+                    </div>
+
+                    <div className="p-4 rounded-xl bg-slate-50 dark:bg-navy-950">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">Refunds Disbursed</p>
+                      <p className="text-xl font-bold text-blue-600 dark:text-blue-400 mt-1">
+                        {formatINR(deposit?.amount_returned || 0)}
+                      </p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">Returned to tenant</p>
                     </div>
 
                     <div className="p-4 rounded-xl bg-teal-50/50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800/60">
-                      <p className="text-xs text-teal-800 dark:text-teal-300">Protected Net Balance</p>
+                      <p className="text-xs text-teal-800 dark:text-teal-300">Remaining Balance</p>
                       <p className="text-xl font-bold text-teal-600 dark:text-teal-400 mt-1">
-                        {formatINR((deposit?.deposit_amount ?? (property?.security_deposit || 0)) - (deposit?.deductions_amount || 0))}
+                        {formatINR(Math.max(0, (deposit?.deposit_amount ?? (property?.security_deposit || 0)) - (deposit?.deductions_amount || 0) - (deposit?.amount_returned || 0)))}
                       </p>
                       <p className="text-[10px] text-teal-700 dark:text-teal-300 mt-0.5">
-                        Ref: {deposit?.bank_guarantee_ref || 'HDFC-ESCROW-BLR-884129'}
+                        Ref: {deposit?.bank_guarantee_ref || 'DEP-LEDGER-RECORD'}
                       </p>
                     </div>
                   </div>
@@ -1009,21 +1056,33 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
 
                 <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-6">
                   <h4 className="font-bold text-sm text-slate-900 dark:text-white mb-2">
-                    Itemized Deductions & Return Ledger
+                    Itemized Deductions &amp; Return Ledger
                   </h4>
-                  {(!deposit?.deduction_records || deposit.deduction_records.length === 0) ? (
+                  {(!deposit?.deduction_records || deposit.deduction_records.length === 0) && (!deposit?.amount_returned || deposit.amount_returned === 0) ? (
                     <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-navy-950 rounded-xl">
                       <CheckCircle2 className="w-5 h-5 text-emerald-500 mx-auto mb-1.5" />
-                      <span>Zero deductions recorded. Your full deposit remains 100% intact and locked in escrow.</span>
+                      <span>Zero deductions recorded. Your full deposit balance remains intact in the landlord's custody ledger.</span>
                     </div>
                   ) : (
                     <div className="divide-y divide-slate-100 dark:divide-navy-800">
-                      {deposit.deduction_records.map((d, i) => (
-                        <div key={i} className="py-3 flex justify-between text-xs">
-                          <span className="font-medium text-slate-800 dark:text-slate-200">{d.reason}</span>
+                      {deposit?.deduction_records?.map((d, i) => (
+                        <div key={`ded-${i}`} className="py-3 flex justify-between items-center text-xs">
+                          <div>
+                            <span className="font-medium text-slate-800 dark:text-slate-200 block">{d.reason}</span>
+                            <span className="text-[10px] text-slate-400">Date: {d.date} &bull; Recorded By Landlord</span>
+                          </div>
                           <span className="font-bold text-rose-600">-{formatINR(d.amount)}</span>
                         </div>
                       ))}
+                      {Number(deposit?.amount_returned || 0) > 0 && (
+                        <div className="py-3 flex justify-between items-center text-xs">
+                          <div>
+                            <span className="font-medium text-blue-700 dark:text-blue-300 block">Security Deposit Refund Disbursed</span>
+                            <span className="text-[10px] text-slate-400">Transferred to tenant account</span>
+                          </div>
+                          <span className="font-bold text-blue-600">+{formatINR(deposit.amount_returned)}</span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1153,6 +1212,19 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
         isOpen={registerRentalModalOpen}
         onClose={() => setRegisterRentalModalOpen(false)}
         onSubmit={handleRegisterLease}
+      />
+
+      {/* MODAL: PAY UTILITY BILL */}
+      <PayUtilityBillModal
+        isOpen={payUtilityModalOpen}
+        onClose={() => {
+          setPayUtilityModalOpen(false);
+          setSelectedBillForPayment(null);
+        }}
+        bill={selectedBillForPayment}
+        tenancyId={dashboardData?.tenancy?.id || ''}
+        isLandlord={false}
+        onSubmit={handlePayUtilitySubmit}
       />
 
       {/* MODAL 4: EDIT NAME */}

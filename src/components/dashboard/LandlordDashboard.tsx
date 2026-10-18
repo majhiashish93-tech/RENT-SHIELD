@@ -30,7 +30,12 @@ import {
   Edit2,
   Trash2,
   UserPlus,
-  Link as LinkIcon
+  Link as LinkIcon,
+  ShieldAlert,
+  History,
+  FileSpreadsheet,
+  Wallet,
+  Printer
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
 import type { 
@@ -44,7 +49,11 @@ import type {
   PaymentMethod,
   TicketStatus,
   UtilityType,
-  DbDocumentType
+  DbDocumentType,
+  RentRecord,
+  RentPayment,
+  RentPaymentTransaction,
+  UtilityBill
 } from '../../types';
 import { 
   fetchLandlordDashboardData, 
@@ -61,7 +70,11 @@ import {
   recordLandlordPayment, 
   createUtilityBill, 
   updateMaintenanceTicketStatus, 
-  uploadLandlordDocument
+  uploadLandlordDocument,
+  reversePaymentTransaction,
+  recordSecurityDepositDeduction,
+  recordSecurityDepositRefund,
+  recordLandlordUtilityPayment
 } from '../../services/landlordService';
 import { formatINR, formatDateIN } from '../../services/tenantService';
 import { LandlordEmptyState } from './LandlordEmptyState';
@@ -76,12 +89,17 @@ import { ConnectTenantModal } from './ConnectTenantModal';
 import { LandlordRecordPaymentModal } from './LandlordRecordPaymentModal';
 import { CreateUtilityInvoiceModal } from './CreateUtilityInvoiceModal';
 import { UploadDocumentModal } from './UploadDocumentModal';
+import { RecordDepositDeductionModal } from './RecordDepositDeductionModal';
+import { RecordDepositRefundModal } from './RecordDepositRefundModal';
+import { ReversePaymentModal } from './ReversePaymentModal';
+import { PayUtilityBillModal } from './PayUtilityBillModal';
 
 interface LandlordDashboardProps {
   onBackToHome: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onViewDocument: (doc: RentalDocument) => void;
+  onOpenReceipt?: (record: RentRecord) => void;
 }
 
 export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
@@ -89,6 +107,7 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
   theme,
   onToggleTheme,
   onViewDocument,
+  onOpenReceipt,
 }) => {
   const { profile, user, signOut, updateProfileName } = useAuth();
   const [activeTab, setActiveTab] = useState<'roll' | 'properties' | 'tickets' | 'tenants' | 'documents' | 'financials' | 'profile'>('roll');
@@ -119,6 +138,15 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
   const [editNameOpen, setEditNameOpen] = useState(false);
   const [newName, setNewName] = useState(profile?.full_name || '');
   const [isUpdatingName, setIsUpdatingName] = useState(false);
+
+  // Phase 5: Financial Management state
+  const [rollSubTab, setRollSubTab] = useState<'obligations' | 'transactions' | 'utilities'>('obligations');
+  const [recordDeductionOpen, setRecordDeductionOpen] = useState(false);
+  const [recordRefundOpen, setRecordRefundOpen] = useState(false);
+  const [reversePaymentOpen, setReversePaymentOpen] = useState(false);
+  const [selectedTransactionForReversal, setSelectedTransactionForReversal] = useState<RentPaymentTransaction | null>(null);
+  const [payUtilityModalOpen, setPayUtilityModalOpen] = useState(false);
+  const [selectedBillForPayment, setSelectedBillForPayment] = useState<UtilityBill | null>(null);
 
   // Search & Filter state for Properties
   const [propertySearch, setPropertySearch] = useState('');
@@ -472,6 +500,170 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
     }
   };
 
+  // Phase 5: Receipts & Financial Handlers
+  const handleOpenReceiptFromObligation = (payment: RentPayment) => {
+    if (!onOpenReceipt) return;
+    const tenancy = dashboardData?.tenancies.find(t => t.id === payment.tenancy_id);
+    const unitObj = dashboardData?.units.find(u => u.id === tenancy?.property_unit_id);
+    const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+    
+    onOpenReceipt({
+      id: payment.id,
+      month: payment.billing_period,
+      rentAmount: payment.amount_paid,
+      utilityAmount: 0,
+      total: payment.amount_paid,
+      dueDate: payment.due_date,
+      status: payment.status === 'paid' ? 'Paid' : payment.status === 'partially_paid' ? 'Partially Paid' : payment.status === 'overdue' ? 'Overdue' : 'Upcoming',
+      receiptId: payment.receipt_number || `RSH-RCP-${payment.id.slice(0, 8)}`,
+      paymentMethod: payment.payment_method || 'UPI',
+      propertyName: tenancy?.property?.name || 'Property',
+      unitNumber,
+      address: tenancy?.property?.address ? `${tenancy.property.address}, ${tenancy.property.city || ''}` : 'Property Address',
+      tenantName: tenancy?.tenant?.full_name || tenancy?.tenant?.email || 'Valued Tenant',
+      tenantEmail: tenancy?.tenant?.email || '',
+      landlordName: displayName,
+      landlordEmail: displayEmail,
+      paymentDate: payment.payment_date ? formatDateIN(payment.payment_date) : undefined,
+      transactionRef: payment.transaction_ref,
+      notes: payment.notes,
+      recordedBy: 'Landlord Record',
+    });
+  };
+
+  const handleOpenReceiptFromTransaction = (txn: RentPaymentTransaction) => {
+    if (!onOpenReceipt) return;
+    const tenancy = dashboardData?.tenancies.find(t => t.id === txn.tenancy_id);
+    const parentPayment = dashboardData?.payments.find(p => p.id === txn.rent_payment_id);
+    const unitObj = dashboardData?.units.find(u => u.id === tenancy?.property_unit_id);
+    const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+
+    onOpenReceipt({
+      id: txn.id,
+      month: parentPayment?.billing_period || 'Current Billing Month',
+      rentAmount: txn.amount,
+      utilityAmount: 0,
+      total: txn.amount,
+      dueDate: parentPayment?.due_date || txn.payment_date,
+      status: txn.is_reversal ? 'Upcoming' : 'Paid',
+      receiptId: txn.receipt_number || `TXN-${txn.id.slice(0, 8)}`,
+      paymentMethod: txn.payment_method,
+      propertyName: tenancy?.property?.name || 'Property',
+      unitNumber,
+      address: tenancy?.property?.address ? `${tenancy.property.address}, ${tenancy.property.city || ''}` : 'Property Address',
+      tenantName: tenancy?.tenant?.full_name || tenancy?.tenant?.email || 'Valued Tenant',
+      tenantEmail: tenancy?.tenant?.email || '',
+      landlordName: displayName,
+      landlordEmail: displayEmail,
+      paymentDate: formatDateIN(txn.payment_date),
+      transactionRef: txn.transaction_ref,
+      notes: txn.notes || (txn.is_reversal ? `Reversed: ${txn.reversal_reason}` : 'Recorded by Landlord'),
+      recordedBy: 'Landlord',
+      isReversal: txn.is_reversal,
+    });
+  };
+
+  const handleRecordDepositDeduction = async (params: {
+    tenancyId: string;
+    depositId: string;
+    amount: number;
+    reason: string;
+  }) => {
+    if (!user?.id) return;
+    const res = await recordSecurityDepositDeduction({
+      landlordId: user.id,
+      tenancyId: params.tenancyId,
+      depositId: params.depositId,
+      amount: params.amount,
+      reason: params.reason,
+    });
+    if (res.error) {
+      showToast(`Error recording deduction: ${res.error}`);
+    } else {
+      showToast(`Deduction of ${formatINR(params.amount)} recorded in audit ledger.`);
+      setRecordDeductionOpen(false);
+      await loadData();
+    }
+  };
+
+  const handleRecordDepositRefund = async (params: {
+    tenancyId: string;
+    depositId: string;
+    amount: number;
+    paymentMethod: PaymentMethod;
+    transactionRef?: string;
+    notes?: string;
+  }) => {
+    if (!user?.id) return;
+    const res = await recordSecurityDepositRefund({
+      landlordId: user.id,
+      tenancyId: params.tenancyId,
+      depositId: params.depositId,
+      amount: params.amount,
+      paymentMethod: params.paymentMethod,
+      transactionRef: params.transactionRef,
+      notes: params.notes,
+    });
+    if (res.error) {
+      showToast(`Error recording refund: ${res.error}`);
+    } else {
+      showToast(`Refund disbursement of ${formatINR(params.amount)} recorded.`);
+      setRecordRefundOpen(false);
+      await loadData();
+    }
+  };
+
+  const handleReversePayment = async (params: {
+    transactionId: string;
+    rentPaymentId: string;
+    tenancyId: string;
+    reversalReason: string;
+  }) => {
+    if (!user?.id) return;
+    const res = await reversePaymentTransaction({
+      landlordId: user.id,
+      tenancyId: params.tenancyId,
+      transactionId: params.transactionId,
+      rentPaymentId: params.rentPaymentId,
+      reversalReason: params.reversalReason,
+    });
+    if (res.error) {
+      showToast(`Error reversing payment: ${res.error}`);
+    } else {
+      showToast('Payment reversed. Audit history preserved with justification.');
+      setReversePaymentOpen(false);
+      setSelectedTransactionForReversal(null);
+      await loadData();
+    }
+  };
+
+  const handlePayUtility = async (params: {
+    billId: string;
+    amountPaid: number;
+    paymentMethod: PaymentMethod;
+    transactionRef: string;
+    notes?: string;
+  }) => {
+    if (!user?.id || !selectedBillForPayment) return;
+    const res = await recordLandlordUtilityPayment({
+      landlordId: user.id,
+      tenancyId: selectedBillForPayment.tenancy_id,
+      billId: params.billId,
+      amountPaid: params.amountPaid,
+      paymentMethod: params.paymentMethod,
+      transactionRef: params.transactionRef,
+      notes: params.notes,
+    });
+    if (res.error) {
+      showToast(`Error recording utility payment: ${res.error}`);
+    } else {
+      showToast(`Utility receipt recorded (${formatINR(params.amountPaid)}).`);
+      setPayUtilityModalOpen(false);
+      setSelectedBillForPayment(null);
+      await loadData();
+    }
+  };
+
   const handleSaveName = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
@@ -486,13 +678,20 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
     }
   };
 
-  const displayName = profile?.full_name || user?.user_metadata?.full_name || 'Marcus Vance';
+  const displayName = profile?.full_name || user?.user_metadata?.full_name || 'Verified Landlord';
   const displayEmail = profile?.email || user?.email || 'landlord@rentshield.com';
 
   const stats = dashboardData?.stats || {
     totalCollectedCurrentMonth: 0,
     totalOutstandingCurrentMonth: 0,
+    totalRentDueCurrentMonth: 0,
+    totalOverdueAmount: 0,
+    overdueCount: 0,
+    totalUtilitiesPending: 0,
     totalSecurityDeposits: 0,
+    totalDepositsHeld: 0,
+    totalDepositsDeducted: 0,
+    totalDepositsRefunded: 0,
     occupancyRate: 0,
     totalProperties: 0,
     totalUnits: 0,
@@ -694,11 +893,11 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] text-slate-400 font-medium">Security Deposits Held</p>
-                    <span className="text-[9px] text-teal-300/80 font-mono">Escrow</span>
+                    <p className="text-[11px] text-slate-400 font-medium">Deposits Held</p>
+                    <span className="text-[9px] text-teal-300/80 font-mono">Ledger</span>
                   </div>
-                  <p className="text-lg font-bold text-teal-300 mt-0.5">₹{stats.totalSecurityDeposits.toLocaleString('en-IN')}</p>
-                  <p className="text-[10px] text-slate-400">Protected in Vault</p>
+                  <p className="text-lg font-bold text-teal-300 mt-0.5">₹{(stats.totalDepositsHeld || stats.totalSecurityDeposits).toLocaleString('en-IN')}</p>
+                  <p className="text-[10px] text-slate-400">Net deposit balance</p>
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
@@ -803,31 +1002,32 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
             {/* TAB 1: RENT ROLL & COLLECTIONS */}
             {activeTab === 'roll' && (
               <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
-                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-2">
+                {/* Header & Controls */}
+                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-3">
                   <div>
                     <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                      <span>Real Property Rent Roll</span>
+                      <span>Real Property Rent Roll &amp; Ledgers</span>
                       <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
                         Live Database
                       </span>
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Track payment statuses, record offline settlements, and invoice utilities
+                      Manage monthly rent obligations, audited transaction histories, reversals, and utility bills
                     </p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     {dashboardData.tenancies.length > 0 && (
                       <>
                         <button
                           onClick={() => setRecordPaymentOpen(true)}
-                          className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center gap-1.5"
+                          className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center gap-1.5"
                         >
                           <CreditCard className="w-3.5 h-3.5" />
                           <span>Record Payment</span>
                         </button>
                         <button
                           onClick={() => setCreateUtilityOpen(true)}
-                          className="px-3 py-1.5 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5"
+                          className="px-3 py-1.5 bg-slate-100 dark:bg-navy-800 hover:bg-slate-200 dark:hover:bg-navy-750 text-slate-800 dark:text-slate-200 text-xs font-bold rounded-xl transition-colors flex items-center gap-1.5"
                         >
                           <Zap className="w-3.5 h-3.5 text-amber-500" />
                           <span>Add Utility Bill</span>
@@ -835,6 +1035,57 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                       </>
                     )}
                   </div>
+                </div>
+
+                {/* Sub-Tabs: Obligations vs Transactions Audit Trail vs Utilities */}
+                <div className="p-3 bg-slate-50/80 dark:bg-navy-950/60 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => setRollSubTab('obligations')}
+                      className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+                        rollSubTab === 'obligations'
+                          ? 'bg-white dark:bg-navy-900 text-teal-700 dark:text-teal-400 shadow-xs border border-slate-200 dark:border-navy-750'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Rent Obligations ({dashboardData.payments.length})</span>
+                    </button>
+                    <button
+                      onClick={() => setRollSubTab('transactions')}
+                      className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+                        rollSubTab === 'transactions'
+                          ? 'bg-white dark:bg-navy-900 text-teal-700 dark:text-teal-400 shadow-xs border border-slate-200 dark:border-navy-750'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      <span>Transaction Audit Trail ({dashboardData.paymentTransactions?.length || 0})</span>
+                    </button>
+                    <button
+                      onClick={() => setRollSubTab('utilities')}
+                      className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors flex items-center gap-1.5 ${
+                        rollSubTab === 'utilities'
+                          ? 'bg-white dark:bg-navy-900 text-teal-700 dark:text-teal-400 shadow-xs border border-slate-200 dark:border-navy-750'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Zap className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Utility Invoices ({dashboardData.utilityBills?.length || 0})</span>
+                    </button>
+                  </div>
+
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:inline">
+                    Dynamic Overdue Engine &bull; Zero Demo Rows
+                  </span>
+                </div>
+
+                {/* Application Records Disclaimer Banner */}
+                <div className="px-4 py-2 bg-amber-50/70 dark:bg-amber-950/20 border-b border-amber-200/50 dark:border-amber-900/30 flex items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    <strong>Application Records Notice:</strong> Manually recorded payments represent application-level acknowledgments and are not automated bank escrow settlements. All reversals preserve complete audit logs.
+                  </span>
                 </div>
 
                 {dashboardData.tenancies.length === 0 ? (
@@ -852,86 +1103,355 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                     </button>
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
-                          <th className="py-3 px-4">Property / Unit</th>
-                          <th className="py-3 px-4">Tenant Name</th>
-                          <th className="py-3 px-4">Monthly Rent</th>
-                          <th className="py-3 px-4">Due Day</th>
-                          <th className="py-3 px-4">Recent Payment</th>
-                          <th className="py-3 px-4">Status</th>
-                          <th className="py-3 px-4 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
-                        {dashboardData.tenancies.map((t) => {
-                          const paymentsForTenancy = dashboardData.payments.filter(p => p.tenancy_id === t.id);
-                          const latestPayment = paymentsForTenancy[0];
-                          const isPaid = latestPayment?.status === 'paid';
+                  <>
+                    {/* SUB-VIEW A: RENT OBLIGATIONS */}
+                    {rollSubTab === 'obligations' && (
+                      <div className="overflow-x-auto">
+                        {dashboardData.payments.length === 0 ? (
+                          <div className="p-12 text-center text-slate-500 dark:text-slate-400">
+                            <FileSpreadsheet className="w-10 h-10 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                            <p className="text-sm font-semibold mb-1">No Rent Obligations Logged</p>
+                            <p className="text-xs max-w-sm mx-auto mb-4">
+                              Click &ldquo;Record Payment&rdquo; to log your first rent receipt and invoice.
+                            </p>
+                            <button
+                              onClick={() => setRecordPaymentOpen(true)}
+                              className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+                            >
+                              Record Payment
+                            </button>
+                          </div>
+                        ) : (
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                                <th className="py-3 px-4">Property / Unit</th>
+                                <th className="py-3 px-4">Tenant Name</th>
+                                <th className="py-3 px-4">Billing Month</th>
+                                <th className="py-3 px-4">Due Date</th>
+                                <th className="py-3 px-4">Amount Due</th>
+                                <th className="py-3 px-4">Amount Paid</th>
+                                <th className="py-3 px-4">Balance</th>
+                                <th className="py-3 px-4">Status</th>
+                                <th className="py-3 px-4 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
+                              {dashboardData.payments.map((p) => {
+                                const tenancy = dashboardData.tenancies.find(t => t.id === p.tenancy_id);
+                                const unitObj = dashboardData.units.find(u => u.id === tenancy?.property_unit_id);
+                                const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+                                const balance = Math.max(0, Number(p.amount_due) - Number(p.amount_paid || 0));
 
-                          return (
-                            <tr key={t.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
-                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                                {t.property?.name || 'Property'}
-                                <div className="text-[10px] text-slate-400 font-normal">
-                                  {t.property?.unit_number || 'Unit 1'} &bull; {t.property?.city}
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
-                                {t.tenant?.full_name || t.tenant?.email || 'Valued Tenant'}
-                                <div className="text-[10px] text-slate-400">
-                                  {t.tenant?.email}
-                                </div>
-                              </td>
-                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                                {formatINR(t.rent_amount)}
-                              </td>
-                              <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
-                                {t.due_day_of_month}th of month
-                              </td>
-                              <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400">
-                                {latestPayment ? (
-                                  <div>
-                                    <span className="font-semibold text-slate-800 dark:text-slate-200">
-                                      {formatINR(latestPayment.amount_paid)}
-                                    </span>
-                                    <span className="text-[10px] block text-slate-400">
-                                      {latestPayment.billing_period}
-                                    </span>
-                                  </div>
-                                ) : (
-                                  <span className="italic text-slate-400">No payment logged</span>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                {isPaid ? (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
-                                    <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-                                    <span>Settled</span>
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
-                                    <Clock className="w-3 h-3 text-amber-500" />
-                                    <span>Pending Invoice</span>
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-3.5 px-4 text-right">
-                                <button
-                                  onClick={() => setRecordPaymentOpen(true)}
-                                  className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-navy-800 dark:hover:bg-navy-750 text-slate-700 dark:text-slate-300 rounded-lg transition-colors"
-                                >
-                                  Record Receipt
-                                </button>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                                return (
+                                  <tr key={p.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                      {tenancy?.property?.name || 'Property'}
+                                      <div className="text-[10px] text-slate-400 font-normal">
+                                        {unitNumber} &bull; {tenancy?.property?.city}
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
+                                      {tenancy?.tenant?.full_name || tenancy?.tenant?.email || 'Valued Tenant'}
+                                      <div className="text-[10px] text-slate-400">
+                                        {tenancy?.tenant?.email}
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-semibold text-slate-800 dark:text-slate-200">
+                                      {p.billing_period}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                                      {formatDateIN(p.due_date)}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                      {formatINR(p.amount_due)}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-semibold text-emerald-600 dark:text-emerald-400">
+                                      {formatINR(p.amount_paid || 0)}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-bold">
+                                      {balance > 0 ? (
+                                        <span className="text-amber-600 dark:text-amber-400">{formatINR(balance)}</span>
+                                      ) : (
+                                        <span className="text-slate-400 dark:text-slate-500">₹0</span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4">
+                                      {p.status === 'paid' ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                          <CheckCircle2 className="w-2.5 h-2.5 text-emerald-500" />
+                                          <span>Settled</span>
+                                        </span>
+                                      ) : p.status === 'partially_paid' ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800">
+                                          <Clock className="w-2.5 h-2.5 text-blue-500" />
+                                          <span>Partially Paid</span>
+                                        </span>
+                                      ) : p.status === 'overdue' ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
+                                          <AlertCircle className="w-2.5 h-2.5 text-rose-500" />
+                                          <span>Overdue</span>
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                                          <Clock className="w-2.5 h-2.5 text-amber-500" />
+                                          <span>Pending</span>
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                                      {Number(p.amount_paid || 0) > 0 && (
+                                        <button
+                                          onClick={() => handleOpenReceiptFromObligation(p)}
+                                          className="px-2.5 py-1 text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg transition-colors inline-flex items-center gap-1"
+                                          title="View printable rent receipt"
+                                        >
+                                          <Printer className="w-3 h-3" />
+                                          <span>Receipt</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        onClick={() => setRecordPaymentOpen(true)}
+                                        className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-navy-800 dark:hover:bg-navy-750 text-slate-700 dark:text-slate-300 rounded-lg transition-colors"
+                                      >
+                                        Record Payment
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    )}
+
+                    {/* SUB-VIEW B: PAYMENT TRANSACTIONS AUDIT TRAIL */}
+                    {rollSubTab === 'transactions' && (
+                      <div className="overflow-x-auto">
+                        {(!dashboardData.paymentTransactions || dashboardData.paymentTransactions.length === 0) ? (
+                          <div className="p-12 text-center text-slate-500 dark:text-slate-400">
+                            <History className="w-10 h-10 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                            <p className="text-sm font-semibold mb-1">No Payment Transactions Recorded</p>
+                            <p className="text-xs max-w-sm mx-auto">
+                              Every offline payment logged by landlord or tenant creates an unalterable transaction ledger entry here.
+                            </p>
+                          </div>
+                        ) : (
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                                <th className="py-3 px-4">Date &amp; Receipt #</th>
+                                <th className="py-3 px-4">Property &amp; Tenant</th>
+                                <th className="py-3 px-4">Amount</th>
+                                <th className="py-3 px-4">Method &amp; Ref</th>
+                                <th className="py-3 px-4">Status</th>
+                                <th className="py-3 px-4">Notes</th>
+                                <th className="py-3 px-4 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
+                              {dashboardData.paymentTransactions.map((txn: RentPaymentTransaction) => {
+                                const tenancy = dashboardData.tenancies.find(t => t.id === txn.tenancy_id);
+                                const unitObj = dashboardData.units.find(u => u.id === tenancy?.property_unit_id);
+                                const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+
+                                return (
+                                  <tr key={txn.id} className={`hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors ${txn.is_reversal ? 'opacity-60 bg-rose-50/30 dark:bg-rose-950/10' : ''}`}>
+                                    <td className="py-3.5 px-4 font-mono">
+                                      <div className="font-bold text-slate-900 dark:text-white">
+                                        {txn.receipt_number || txn.id.slice(0, 12)}
+                                      </div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {formatDateIN(txn.payment_date)}
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
+                                      <div>{tenancy?.property?.name || 'Property'} &bull; {unitNumber}</div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {tenancy?.tenant?.full_name || tenancy?.tenant?.email || 'Tenant'}
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                      <span className={txn.is_reversal ? 'line-through text-rose-500' : 'text-emerald-600 dark:text-emerald-400'}>
+                                        {formatINR(txn.amount)}
+                                      </span>
+                                    </td>
+                                    <td className="py-3.5 px-4">
+                                      <span className="font-semibold text-slate-800 dark:text-slate-200">{txn.payment_method}</span>
+                                      <div className="text-[10px] text-slate-400 font-mono">
+                                        Ref: {txn.transaction_ref || 'MANUAL'}
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4">
+                                      {txn.is_reversal ? (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800" title={`Reversal reason: ${txn.reversal_reason}`}>
+                                          <RotateCcw className="w-2.5 h-2.5 text-rose-500" />
+                                          <span>Reversed</span>
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                          <Check className="w-2.5 h-2.5 text-emerald-500" />
+                                          <span>Recorded</span>
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400 text-[11px] max-w-xs truncate">
+                                      {txn.is_reversal ? (
+                                        <span className="text-rose-600 dark:text-rose-400 italic">Reversal: {txn.reversal_reason}</span>
+                                      ) : (
+                                        txn.notes || 'Recorded by Landlord'
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                                      <button
+                                        onClick={() => handleOpenReceiptFromTransaction(txn)}
+                                        className="px-2.5 py-1 text-[11px] font-bold text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg transition-colors inline-flex items-center gap-1"
+                                      >
+                                        <Printer className="w-3 h-3" />
+                                        <span>Receipt</span>
+                                      </button>
+                                      {!txn.is_reversal && (
+                                        <button
+                                          onClick={() => {
+                                            setSelectedTransactionForReversal(txn);
+                                            setReversePaymentOpen(true);
+                                          }}
+                                          className="px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors inline-flex items-center gap-1"
+                                          title="Reverse and correct this recorded entry"
+                                        >
+                                          <RotateCcw className="w-3 h-3" />
+                                          <span>Reverse</span>
+                                        </button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    )}
+
+                    {/* SUB-VIEW C: UTILITY INVOICES */}
+                    {rollSubTab === 'utilities' && (
+                      <div className="overflow-x-auto">
+                        {(!dashboardData.utilityBills || dashboardData.utilityBills.length === 0) ? (
+                          <div className="p-12 text-center text-slate-500 dark:text-slate-400">
+                            <Zap className="w-10 h-10 mx-auto mb-3 text-amber-500" />
+                            <p className="text-sm font-semibold mb-1">No Utility Invoices Created</p>
+                            <p className="text-xs max-w-sm mx-auto mb-4">
+                              Invoice electricity, water, gas, or society dues directly to tenancies.
+                            </p>
+                            <button
+                              onClick={() => setCreateUtilityOpen(true)}
+                              className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-sm"
+                            >
+                              Add First Utility Invoice
+                            </button>
+                          </div>
+                        ) : (
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                                <th className="py-3 px-4">Utility Type</th>
+                                <th className="py-3 px-4">Property &amp; Tenant</th>
+                                <th className="py-3 px-4">Billing Period</th>
+                                <th className="py-3 px-4">Due Date</th>
+                                <th className="py-3 px-4">Amount Due</th>
+                                <th className="py-3 px-4">Amount Paid</th>
+                                <th className="py-3 px-4">Balance</th>
+                                <th className="py-3 px-4">Status</th>
+                                <th className="py-3 px-4 text-right">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
+                              {dashboardData.utilityBills.map((bill) => {
+                                const tenancy = dashboardData.tenancies.find(t => t.id === bill.tenancy_id);
+                                const unitObj = dashboardData.units.find(u => u.id === tenancy?.property_unit_id);
+                                const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+                                const balance = Math.max(0, Number(bill.amount) - Number(bill.amount_paid || 0));
+
+                                return (
+                                  <tr key={bill.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white capitalize flex items-center gap-2">
+                                      <Zap className="w-3.5 h-3.5 text-amber-500" />
+                                      <span>{bill.utility_type}</span>
+                                      {bill.provider_name && (
+                                        <span className="text-[10px] text-slate-400 font-normal">({bill.provider_name})</span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
+                                      <div>{tenancy?.property?.name || 'Property'} &bull; {unitNumber}</div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {tenancy?.tenant?.full_name || tenancy?.tenant?.email || 'Tenant'}
+                                      </div>
+                                    </td>
+                                    <td className="py-3.5 px-4 font-semibold text-slate-800 dark:text-slate-200">
+                                      {bill.billing_period}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                                      {formatDateIN(bill.due_date)}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                      {formatINR(bill.amount)}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-semibold text-emerald-600 dark:text-emerald-400">
+                                      {formatINR(bill.amount_paid || 0)}
+                                    </td>
+                                    <td className="py-3.5 px-4 font-bold">
+                                      {balance > 0 ? (
+                                        <span className="text-amber-600 dark:text-amber-400">{formatINR(balance)}</span>
+                                      ) : (
+                                        <span className="text-slate-400 dark:text-slate-500">₹0</span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4">
+                                      {bill.status === 'paid' ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                          <CheckCircle2 className="w-2.5 h-2.5 text-emerald-500" />
+                                          <span>Settled</span>
+                                        </span>
+                                      ) : bill.status === 'partially_paid' ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800">
+                                          <Clock className="w-2.5 h-2.5 text-blue-500" />
+                                          <span>Partial</span>
+                                        </span>
+                                      ) : bill.status === 'overdue' ? (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
+                                          <AlertCircle className="w-2.5 h-2.5 text-rose-500" />
+                                          <span>Overdue</span>
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                                          <Clock className="w-2.5 h-2.5 text-amber-500" />
+                                          <span>Pending</span>
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-3.5 px-4 text-right">
+                                      {bill.status !== 'paid' && (
+                                        <button
+                                          onClick={() => {
+                                            setSelectedBillForPayment(bill);
+                                            setPayUtilityModalOpen(true);
+                                          }}
+                                          className="px-2.5 py-1 text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-navy-800 dark:hover:bg-navy-750 text-slate-700 dark:text-slate-300 rounded-lg transition-colors"
+                                        >
+                                          Record Payment
+                                        </button>
+                                      )}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -1646,24 +2166,41 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
             {/* TAB 6: FINANCIALS & YIELD */}
             {activeTab === 'financials' && (
               <div className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Real KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="bg-white dark:bg-navy-900 rounded-2xl p-5 border border-slate-200 dark:border-navy-800 shadow-card">
-                    <span className="text-[11px] text-slate-400 font-medium">Monthly Portfolio Yield</span>
+                    <span className="text-[11px] text-slate-400 font-medium">Monthly Rent Collected</span>
                     <p className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
-                      ₹{stats.totalCollectedCurrentMonth.toLocaleString('en-IN')}
+                      {formatINR(stats.totalCollectedCurrentMonth)}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                      Actual funds credited into verified ledger accounts.
+                      {stats.totalOutstandingCurrentMonth > 0 ? (
+                        <span className="text-amber-600 dark:text-amber-400 font-medium">
+                          {formatINR(stats.totalOutstandingCurrentMonth)} balance remaining
+                        </span>
+                      ) : (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">All billing cycle dues cleared</span>
+                      )}
                     </p>
                   </div>
 
                   <div className="bg-white dark:bg-navy-900 rounded-2xl p-5 border border-slate-200 dark:border-navy-800 shadow-card">
-                    <span className="text-[11px] text-slate-400 font-medium">Escrow Security Deposits</span>
+                    <span className="text-[11px] text-slate-400 font-medium">Net Deposits Held</span>
                     <p className="text-2xl font-extrabold text-teal-600 dark:text-teal-400 mt-1">
-                      ₹{stats.totalSecurityDeposits.toLocaleString('en-IN')}
+                      {formatINR(stats.totalDepositsHeld || stats.totalSecurityDeposits)}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                      Secured under RentShield verified deposit guarantee.
+                      {formatINR(stats.totalDepositsDeducted || 0)} deducted &bull; {formatINR(stats.totalDepositsRefunded || 0)} refunded
+                    </p>
+                  </div>
+
+                  <div className="bg-white dark:bg-navy-900 rounded-2xl p-5 border border-slate-200 dark:border-navy-800 shadow-card">
+                    <span className="text-[11px] text-slate-400 font-medium">Utility Arrears</span>
+                    <p className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
+                      {formatINR(stats.totalUtilitiesPending || 0)}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
+                      Unpaid electricity, water &amp; maintenance bills
                     </p>
                   </div>
 
@@ -1673,17 +2210,175 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                       {stats.occupancyRate}%
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                      {stats.occupiedUnits} of {stats.totalUnits} rentable units occupied.
+                      {stats.occupiedUnits} of {stats.totalUnits} rentable units occupied
                     </p>
                   </div>
                 </div>
 
+                {/* Security Deposits Custody & Returns Ledger */}
+                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                  <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                        <Wallet className="w-4 h-4 text-teal-500" />
+                        <span>Security Deposit Custody &amp; Returns Ledger</span>
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Record itemized damage deductions, disburse refunds, and track unalterable net deposit balances
+                      </p>
+                    </div>
+                    {dashboardData.securityDeposits.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setRecordDeductionOpen(true)}
+                          className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 text-rose-500" />
+                          <span>Record Deduction</span>
+                        </button>
+                        <button
+                          onClick={() => setRecordRefundOpen(true)}
+                          className="px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition-colors shadow-xs inline-flex items-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Disburse Refund</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="px-4 py-2 bg-slate-50 dark:bg-navy-950/70 border-b border-slate-200 dark:border-navy-800 text-[11px] text-slate-600 dark:text-slate-400 flex items-center gap-2">
+                    <ShieldAlert className="w-3.5 h-3.5 text-teal-500 shrink-0" />
+                    <span>
+                      <strong>Custody Disclosure:</strong> Security deposits are held directly by the property owner in compliance with tenancy agreements. Deductions require itemized justifications and refunds must include recorded transaction references.
+                    </span>
+                  </div>
+
+                  {dashboardData.securityDeposits.length === 0 ? (
+                    <div className="p-12 text-center text-slate-500 dark:text-slate-400">
+                      <Wallet className="w-10 h-10 mx-auto mb-3 text-slate-300 dark:text-slate-600" />
+                      <p className="text-sm font-semibold mb-1">No Security Deposits on File</p>
+                      <p className="text-xs max-w-sm mx-auto">
+                        When you connect a tenant with a security deposit requirement, their deposit ledger entry is registered here.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
+                            <th className="py-3 px-4">Property &amp; Unit</th>
+                            <th className="py-3 px-4">Tenant</th>
+                            <th className="py-3 px-4">Original Deposit</th>
+                            <th className="py-3 px-4">Deductions</th>
+                            <th className="py-3 px-4">Refunded</th>
+                            <th className="py-3 px-4">Remaining Balance</th>
+                            <th className="py-3 px-4">Status</th>
+                            <th className="py-3 px-4 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
+                          {dashboardData.securityDeposits.map((dep) => {
+                            const tenancy = dashboardData.tenancies.find(t => t.id === dep.tenancy_id);
+                            const unitObj = dashboardData.units.find(u => u.id === tenancy?.property_unit_id);
+                            const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+                            const original = Number(dep.deposit_amount);
+                            const deductions = Number(dep.deductions_amount || 0);
+                            const refunded = Number(dep.amount_returned || 0);
+                            const remaining = Math.max(0, original - deductions - refunded);
+
+                            return (
+                              <tr key={dep.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
+                                <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                  {tenancy?.property?.name || 'Property'}
+                                  <div className="text-[10px] text-slate-400 font-normal">
+                                    {unitNumber} &bull; {tenancy?.property?.city}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
+                                  <div>{tenancy?.tenant?.full_name || tenancy?.tenant?.email || 'Tenant'}</div>
+                                  <div className="text-[10px] text-slate-400">{tenancy?.tenant?.email}</div>
+                                </td>
+                                <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                  {formatINR(original)}
+                                </td>
+                                <td className="py-3.5 px-4 font-semibold text-rose-600 dark:text-rose-400">
+                                  {deductions > 0 ? `-${formatINR(deductions)}` : '₹0'}
+                                </td>
+                                <td className="py-3.5 px-4 font-semibold text-blue-600 dark:text-blue-400">
+                                  {refunded > 0 ? formatINR(refunded) : '₹0'}
+                                </td>
+                                <td className="py-3.5 px-4 font-bold text-teal-600 dark:text-teal-400">
+                                  {formatINR(remaining)}
+                                </td>
+                                <td className="py-3.5 px-4">
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    dep.status === 'fully_refunded'
+                                      ? 'bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-400'
+                                      : dep.status === 'partially_returned'
+                                      ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                      : 'bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300'
+                                  }`}>
+                                    {dep.status === 'fully_refunded' ? 'Settled & Closed' : dep.status === 'partially_returned' ? 'Partially Returned' : 'Held in Custody'}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
+                                  {remaining > 0 && (
+                                    <>
+                                      <button
+                                        onClick={() => setRecordDeductionOpen(true)}
+                                        className="px-2 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded-lg transition-colors"
+                                      >
+                                        Deduct
+                                      </button>
+                                      <button
+                                        onClick={() => setRecordRefundOpen(true)}
+                                        className="px-2 py-1 text-[11px] font-semibold bg-teal-50 hover:bg-teal-100 dark:bg-teal-950/60 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 rounded-lg transition-colors"
+                                      >
+                                        Refund
+                                      </button>
+                                    </>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {/* Itemized Deduction History */}
+                  {dashboardData.securityDeposits.some(d => d.deduction_records && d.deduction_records.length > 0) && (
+                    <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-navy-800 bg-slate-50/50 dark:bg-navy-950/50 space-y-3">
+                      <h5 className="font-bold text-xs text-slate-900 dark:text-white uppercase tracking-wider">
+                        Itemized Deductions Audit Trail
+                      </h5>
+                      <div className="space-y-2">
+                        {dashboardData.securityDeposits.flatMap((dep) => 
+                          (dep.deduction_records || []).map((rec, idx) => (
+                            <div key={`${dep.id}-${idx}`} className="flex items-center justify-between p-3 bg-white dark:bg-navy-900 rounded-xl border border-slate-200/80 dark:border-navy-800 text-xs">
+                              <div>
+                                <span className="font-bold text-slate-900 dark:text-white">{rec.reason}</span>
+                                <span className="text-[10px] text-slate-400 block">Date: {rec.date} &bull; Recorded By Landlord</span>
+                              </div>
+                              <span className="font-bold text-rose-600 dark:text-rose-400">-{formatINR(rec.amount)}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Tax Invoice & Compliance Note */}
                 <div className="bg-white dark:bg-navy-900 rounded-2xl p-6 border border-slate-200 dark:border-navy-800 shadow-card space-y-3">
-                  <h4 className="font-bold text-sm text-slate-900 dark:text-white">
-                    Tax Invoice &amp; HRA Reconciliation
+                  <h4 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileSpreadsheet className="w-4 h-4 text-teal-500" />
+                    <span>Income Tax &amp; Section 10(13A) HRA Receipts</span>
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl leading-relaxed">
-                    RentShield automatically compiles compliant Rent Receipts and Section 10(13A) HRA certificates for each payment record stored in PostgreSQL. All values are calculated from real database entries.
+                    Rent receipts generated from the Rent Roll contain verified property addresses, landlord PAN attribution, and unique application receipt references for tenant HRA claims. All figures strictly reflect authenticated database ledger records.
                   </p>
                 </div>
               </div>
@@ -1892,6 +2587,44 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
         onClose={() => setUploadDocOpen(false)}
         tenancyId={dashboardData?.tenancies[0]?.id || ''}
         onSubmit={handleUploadDocument}
+      />
+
+      <RecordDepositDeductionModal
+        isOpen={recordDeductionOpen}
+        onClose={() => setRecordDeductionOpen(false)}
+        tenancies={dashboardData?.tenancies || []}
+        securityDeposits={dashboardData?.securityDeposits || []}
+        onSubmit={handleRecordDepositDeduction}
+      />
+
+      <RecordDepositRefundModal
+        isOpen={recordRefundOpen}
+        onClose={() => setRecordRefundOpen(false)}
+        tenancies={dashboardData?.tenancies || []}
+        securityDeposits={dashboardData?.securityDeposits || []}
+        onSubmit={handleRecordDepositRefund}
+      />
+
+      <ReversePaymentModal
+        isOpen={reversePaymentOpen}
+        onClose={() => {
+          setReversePaymentOpen(false);
+          setSelectedTransactionForReversal(null);
+        }}
+        transaction={selectedTransactionForReversal}
+        onSubmit={handleReversePayment}
+      />
+
+      <PayUtilityBillModal
+        isOpen={payUtilityModalOpen}
+        onClose={() => {
+          setPayUtilityModalOpen(false);
+          setSelectedBillForPayment(null);
+        }}
+        bill={selectedBillForPayment}
+        tenancyId={selectedBillForPayment?.tenancy_id || ''}
+        isLandlord={true}
+        onSubmit={handlePayUtility}
       />
 
     </div>

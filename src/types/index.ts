@@ -59,14 +59,27 @@ export interface MaintenanceTicket {
 }
 
 export interface RentRecord {
+  id?: string;
   month: string;
   rentAmount: number;
   utilityAmount: number;
   total: number;
   dueDate: string;
-  status: 'Paid' | 'Upcoming' | 'Overdue';
+  status: 'Paid' | 'Upcoming' | 'Overdue' | 'Partially Paid';
   receiptId: string;
   paymentMethod: string;
+  propertyName?: string;
+  unitNumber?: string;
+  address?: string;
+  tenantName?: string;
+  tenantEmail?: string;
+  landlordName?: string;
+  landlordEmail?: string;
+  paymentDate?: string;
+  transactionRef?: string;
+  notes?: string;
+  recordedBy?: string;
+  isReversal?: boolean;
 }
 
 export interface RentalDocument {
