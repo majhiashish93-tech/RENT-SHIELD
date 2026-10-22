@@ -1,32 +1,69 @@
-# React + TypeScript + Vite
+# RentShield — Smart Rental Management & Tenant Protection Platform
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+A comprehensive, production-grade rental management and tenant protection system built with React, TypeScript, Tailwind CSS, and Supabase.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 🚀 Key Features
 
-## React Compiler
+* **Rent Obligations & Multi-Unit Ledger**:
+  * Real monthly rent obligations linked to tenancies and property units.
+  * Explicit unit tagging (`Unit 4B`, `Unit 1`), contract rent due, collected amounts, and dynamically derived pending dues.
+  * Overdue status automatically calculated from due date and remaining balance.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+* **Offline Payment Audit Trail**:
+  * Record offline payments via UPI, NetBanking, Cheque, or Cash with audit tokens and UTR references.
+  * Immutable payment transactions with audit logging and full reversal/correction safeguards.
+  * Instant printable and downloadable receipt slips with application audit timestamps.
 
-## Expanding the Oxlint configuration
+* **Metered Utility Bill Management**:
+  * Real electricity, water, gas, and society maintenance invoices.
+  * Partial payment support, remaining balance tracking, and tenant unit association.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
+* **Security Deposit Protection**:
+  * Full deposit custody tracking (original deposit, itemized deductions with reason codes, refunds recorded, and balance held).
+  * Direct synchronization with tenant and landlord financial dashboards.
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+* **Tenancy & Property Management**:
+  * Multi-unit properties, floor plans, bedrooms/bathrooms, and live occupancy rates.
+  * Tenant invitation tokens with 1-click invite link generation.
+
+---
+
+## 🛠️ Tech Stack
+
+* **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons
+* **Backend / Database**: Supabase PostgreSQL, Row-Level Security (RLS), Database RPCs
+* **Formatting**: India Standard INR currency formatting (`formatINR`) and date conventions
+
+---
+
+## 📦 Getting Started
+
+### 1. Install Dependencies
+```bash
+npm install
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+### 2. Configure Environment Variables
+Create a `.env.local` file in the root directory:
+```env
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-anon-key
+```
+
+### 3. Run Development Server
+```bash
+npm run dev
+```
+Open [http://localhost:5173](http://localhost:5173) in your browser.
+
+### 4. Build for Production
+```bash
+npm run build
+```
+
+---
+
+## 📄 License
+MIT License.
