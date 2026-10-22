@@ -35,6 +35,8 @@ interface LandlordUnitRent {
   baseRent: number;
   utility: number;
   total: number;
+  amountPaid: number;
+  pendingDue: number;
   status: 'Paid' | 'Upcoming';
   method: string;
   receipt: string;
@@ -54,11 +56,11 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
   
   // Landlord states
   const [landlordRoll, setLandlordRoll] = useState<LandlordUnitRent[]>([
-    { unit: 'Unit 1A', tenant: 'Sharma Family', baseRent: 25000, utility: 2100, total: 27100, status: 'Paid', method: 'UPI Auto-Mandate', receipt: 'RSH-1A-OCT', contact: '+91 98201 11223' },
-    { unit: 'Unit 2B', tenant: 'Dr. K. Mehta', baseRent: 28000, utility: 1950, total: 29950, status: 'Paid', method: 'NetBanking NEFT', receipt: 'RSH-2B-OCT', contact: '+91 98112 44556' },
-    { unit: 'Unit 3A', tenant: 'Rahul S. (3 Flatmates)', baseRent: 22000, utility: 2400, total: 24400, status: 'Paid', method: 'Split UPI Settlement', receipt: 'RSH-3A-OCT', contact: '+91 97118 77889' },
-    { unit: 'Unit 4B', tenant: 'Elena Rostova', baseRent: 22500, utility: 1850, total: 24350, status: 'Paid', method: 'UPI Ref #9421', receipt: 'RSH-2026-10-9421', contact: '+91 99551 22334' },
-    { unit: 'Unit 5C', tenant: 'Pooja Verma', baseRent: 21500, utility: 1700, total: 23200, status: 'Upcoming', method: 'Due in 3 Days (Alert Active)', receipt: 'Pending Invoice', contact: '+91 98440 99887' },
+    { unit: 'Unit 1A', tenant: 'Sharma Family', baseRent: 25000, utility: 2100, total: 27100, amountPaid: 27100, pendingDue: 0, status: 'Paid', method: 'UPI Auto-Mandate', receipt: 'RSH-1A-OCT', contact: '+91 98201 11223' },
+    { unit: 'Unit 2B', tenant: 'Dr. K. Mehta', baseRent: 28000, utility: 1950, total: 29950, amountPaid: 29950, pendingDue: 0, status: 'Paid', method: 'NetBanking NEFT', receipt: 'RSH-2B-OCT', contact: '+91 98112 44556' },
+    { unit: 'Unit 3A', tenant: 'Rahul S. (3 Flatmates)', baseRent: 22000, utility: 2400, total: 24400, amountPaid: 24400, pendingDue: 0, status: 'Paid', method: 'Split UPI Settlement', receipt: 'RSH-3A-OCT', contact: '+91 97118 77889' },
+    { unit: 'Unit 4B', tenant: 'Elena Rostova', baseRent: 22500, utility: 1850, total: 24350, amountPaid: 24350, pendingDue: 0, status: 'Paid', method: 'UPI Ref #9421', receipt: 'RSH-2026-10-9421', contact: '+91 99551 22334' },
+    { unit: 'Unit 5C', tenant: 'Pooja Verma', baseRent: 21500, utility: 1700, total: 23200, amountPaid: 0, pendingDue: 23200, status: 'Upcoming', method: 'Due in 3 Days (Alert Active)', receipt: 'Pending Invoice', contact: '+91 98440 99887' },
   ]);
 
   const [previewNotice, setPreviewNotice] = useState<string | null>(null);
@@ -96,7 +98,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
   const handleLandlordSettle5C = () => {
     setLandlordRoll(prev => prev.map(u => 
       u.unit === 'Unit 5C' 
-        ? { ...u, status: 'Paid', receipt: 'RSH-5C-OCT-MANUAL', method: 'Bank Transfer (Reconciled)' } 
+        ? { ...u, status: 'Paid', amountPaid: u.total, pendingDue: 0, receipt: 'RSH-5C-OCT-MANUAL', method: 'Bank Transfer (Reconciled)' } 
         : u
     ));
     showPreviewToast('Unit 5C (Pooja Verma) marked as reconciled! Dual receipt issued.');
@@ -315,26 +317,43 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                       <thead>
                         <tr className="bg-slate-50 dark:bg-navy-850 border-y border-slate-200 dark:border-navy-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider font-semibold">
                           <th className="py-2.5 px-3">Billing Cycle</th>
-                          <th className="py-2.5 px-3">Base Rent</th>
-                          <th className="py-2.5 px-3">Utility Share</th>
-                          <th className="py-2.5 px-3">Total Due</th>
+                          <th className="py-2.5 px-3">Apartment Unit</th>
+                          <th className="py-2.5 px-3">Total Invoiced</th>
+                          <th className="py-2.5 px-3">Amount Paid</th>
+                          <th className="py-2.5 px-3">Pending Due</th>
                           <th className="py-2.5 px-3">Status</th>
                           <th className="py-2.5 px-3">Audit Slip Ref</th>
                           <th className="py-2.5 px-3 text-right">Receipt</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-navy-800">
-                        {rentRecords.map((item, idx) => (
-                          <tr key={idx} className="hover:bg-slate-50/80 dark:hover:bg-navy-850/60 transition-colors">
-                            <td className="py-3 px-3 font-semibold text-navy-900 dark:text-white">
-                              {item.month}
-                              <span className="block text-[11px] text-slate-400 font-normal">
-                                Due: {item.dueDate}
-                              </span>
-                            </td>
-                            <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">₹{item.rentAmount.toLocaleString('en-IN')}.00</td>
-                            <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">₹{item.utilityAmount.toLocaleString('en-IN')}.00</td>
-                            <td className="py-3 px-3 font-bold text-navy-950 dark:text-white font-mono">₹{item.total.toLocaleString('en-IN')}.00</td>
+                        {rentRecords.map((item, idx) => {
+                          const isPaid = item.status === 'Paid';
+                          const paidAmount = isPaid ? item.total : 0;
+                          const pendingDue = isPaid ? 0 : item.total;
+
+                          return (
+                            <tr key={idx} className="hover:bg-slate-50/80 dark:hover:bg-navy-850/60 transition-colors">
+                              <td className="py-3 px-3 font-semibold text-navy-900 dark:text-white">
+                                {item.month}
+                                <span className="block text-[11px] text-slate-400 font-normal">
+                                  Due: {item.dueDate}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3">
+                                <span className="px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 font-extrabold text-[11px] border border-teal-200 dark:border-teal-800">
+                                  Unit 4B
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">₹{item.total.toLocaleString('en-IN')}</td>
+                              <td className="py-3 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">₹{paidAmount.toLocaleString('en-IN')}</td>
+                              <td className="py-3 px-3 font-mono font-bold">
+                                {pendingDue > 0 ? (
+                                  <span className="text-amber-600 dark:text-amber-400">₹{pendingDue.toLocaleString('en-IN')}</span>
+                                ) : (
+                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">₹0 (Paid)</span>
+                                )}
+                              </td>
                             <td className="py-3 px-3">
                               {item.status === 'Paid' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
@@ -368,7 +387,8 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                               )}
                             </td>
                           </tr>
-                        ))}
+                        );
+                      })}
                       </tbody>
                     </table>
                   </div>
@@ -410,8 +430,8 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                           <th className="py-2.5 px-3">Apartment Unit</th>
                           <th className="py-2.5 px-3">Tenant Name</th>
                           <th className="py-2.5 px-3">Monthly Rent</th>
-                          <th className="py-2.5 px-3">Utility Allocated</th>
-                          <th className="py-2.5 px-3">Total Invoiced</th>
+                          <th className="py-2.5 px-3">Amount Paid</th>
+                          <th className="py-2.5 px-3">Pending Due</th>
                           <th className="py-2.5 px-3">Collection Status</th>
                           <th className="py-2.5 px-3">Payment Channel</th>
                           <th className="py-2.5 px-3 text-right">Receipt Status</th>
@@ -428,8 +448,14 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                               <span className="block text-[10px] text-slate-400 font-normal">{unit.contact}</span>
                             </td>
                             <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">₹{unit.baseRent.toLocaleString('en-IN')}</td>
-                            <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">₹{unit.utility.toLocaleString('en-IN')}</td>
-                            <td className="py-3 px-3 font-bold text-navy-950 dark:text-white font-mono">₹{unit.total.toLocaleString('en-IN')}</td>
+                            <td className="py-3 px-3 font-mono font-bold text-emerald-600 dark:text-emerald-400">₹{unit.amountPaid.toLocaleString('en-IN')}</td>
+                            <td className="py-3 px-3 font-mono font-bold">
+                              {unit.pendingDue > 0 ? (
+                                <span className="text-amber-600 dark:text-amber-400">₹{unit.pendingDue.toLocaleString('en-IN')}</span>
+                              ) : (
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">₹0</span>
+                              )}
+                            </td>
                             <td className="py-3 px-3">
                               {unit.status === 'Paid' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">

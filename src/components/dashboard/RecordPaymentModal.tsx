@@ -198,7 +198,14 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 
           <div className="pt-2 flex items-center justify-between">
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              Total to record: <span className="font-bold text-slate-900 dark:text-white">{formatINR(amountPaid)}</span>
+              <div>Total to record: <span className="font-bold text-slate-900 dark:text-white">{formatINR(amountPaid)}</span></div>
+              {defaultAmount > 0 && (
+                <div className="text-[11px] mt-0.5">
+                  Remaining Pending Due: <span className={Math.max(0, defaultAmount - amountPaid) > 0 ? "text-amber-600 dark:text-amber-400 font-bold" : "text-emerald-600 dark:text-emerald-400 font-bold"}>
+                    {formatINR(Math.max(0, defaultAmount - amountPaid))}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="flex gap-2">
               <button

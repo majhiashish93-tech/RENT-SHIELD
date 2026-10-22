@@ -289,10 +289,12 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
   const activities = dashboardData?.activities || [];
 
   // Derived metrics from real database records
-  const currentRentPayment = rentPayments.find(p => p.status === 'pending' || p.status === 'overdue') || rentPayments[0];
+  const currentRentPayment = rentPayments.find(p => p.status === 'pending' || p.status === 'overdue' || p.status === 'partially_paid') || rentPayments[0];
+  const totalPaidRent = rentPayments.reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
+  const totalPendingRent = rentPayments.reduce((sum, p) => sum + Math.max(0, Number(p.amount_due) - Number(p.amount_paid || 0)), 0);
   const totalPendingUtilities = utilityBills
-    .filter(b => b.status === 'pending' || b.status === 'overdue')
-    .reduce((sum, b) => sum + Number(b.amount), 0);
+    .filter(b => b.status !== 'paid')
+    .reduce((sum, b) => sum + Math.max(0, Number(b.amount) - Number(b.amount_paid || 0)), 0);
   const activeTicketsCount = tickets.filter(t => t.status !== 'Resolved').length;
 
   return (
@@ -479,20 +481,26 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
               {/* Four Core Metric Cards (100% Derived from Database) */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-6 pt-6 border-t border-navy-800/80">
                 <div>
-                  <p className="text-[11px] text-slate-400 font-medium">Monthly Contract Rent</p>
-                  <p className="text-lg font-bold text-white mt-0.5">{formatINR(tenancy.rent_amount)}</p>
-                  <p className="text-[10px] text-teal-400">
-                    {currentRentPayment ? `${currentRentPayment.billing_period}: ${currentRentPayment.status.toUpperCase()}` : `Due day ${tenancy.due_day_of_month} of each month`}
+                  <p className="text-[11px] text-slate-400 font-medium">Rent Paid (To Date)</p>
+                  <p className="text-lg font-bold text-emerald-400 mt-0.5">{formatINR(totalPaidRent)}</p>
+                  <p className="text-[10px] text-teal-300">
+                    {property?.unit_number ? (property.unit_number.toLowerCase().startsWith('unit') ? property.unit_number : `Unit ${property.unit_number}`) : 'Unit 1'} &bull; {formatINR(tenancy.rent_amount)}/mo
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-[11px] text-slate-400 font-medium">Security Deposit Vault</p>
-                  <p className="text-lg font-bold text-teal-300 mt-0.5">
-                    {formatINR(deposit ? deposit.deposit_amount - deposit.deductions_amount : (property?.security_deposit || 0))}
+                  <p className="text-[11px] text-slate-400 font-medium">Pending Rent Dues</p>
+                  <p className="text-lg font-bold mt-0.5">
+                    {totalPendingRent > 0 ? (
+                      <span className="text-amber-400">{formatINR(totalPendingRent)}</span>
+                    ) : (
+                      <span className="text-emerald-400">₹0 Settled</span>
+                    )}
                   </p>
                   <p className="text-[10px] text-slate-400">
-                    Status: <span className="capitalize font-semibold text-emerald-400">{deposit?.status || 'held'}</span>
+                    {totalPendingRent > 0 
+                      ? (currentRentPayment ? `${currentRentPayment.billing_period} Due` : 'Balance outstanding')
+                      : 'All payments cleared'}
                   </p>
                 </div>
 
@@ -500,14 +508,18 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                   <p className="text-[11px] text-slate-400 font-medium">Pending Utility Bills</p>
                   <p className="text-lg font-bold text-white mt-0.5">{formatINR(totalPendingUtilities)}</p>
                   <p className="text-[10px] text-slate-400">
-                    {utilityBills.filter(b => b.status === 'pending').length} unpaid bills
+                    {utilityBills.filter(b => b.status !== 'paid').length} unpaid bills
                   </p>
                 </div>
 
                 <div>
-                  <p className="text-[11px] text-slate-400 font-medium">Maintenance Tickets</p>
-                  <p className="text-lg font-bold text-white mt-0.5">{activeTicketsCount} Active</p>
-                  <p className="text-[10px] text-slate-400">{tickets.length} total logged</p>
+                  <p className="text-[11px] text-slate-400 font-medium">Security Deposit Vault</p>
+                  <p className="text-lg font-bold text-teal-300 mt-0.5">
+                    {formatINR(deposit ? Math.max(0, Number(deposit.deposit_amount) - Number(deposit.deductions_amount || 0) - Number(deposit.amount_returned || 0)) : (property?.security_deposit || 0))}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    Status: <span className="capitalize font-semibold text-emerald-400">{deposit?.status || 'held'}</span>
+                  </p>
                 </div>
               </div>
             </div>
@@ -547,7 +559,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                 }`}
               >
                 <Wrench className="w-4 h-4" />
-                <span>Maintenance Complaints ({tickets.length})</span>
+                <span>Maintenance Complaints ({activeTicketsCount > 0 ? `${activeTicketsCount} open` : tickets.length})</span>
               </button>
 
               <button
@@ -653,8 +665,10 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                       <thead>
                         <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
                           <th className="py-3 px-4">Billing Period</th>
+                          <th className="py-3 px-4">Leased Unit &amp; Property</th>
                           <th className="py-3 px-4">Amount Due</th>
                           <th className="py-3 px-4">Amount Paid</th>
+                          <th className="py-3 px-4">Pending Due</th>
                           <th className="py-3 px-4">Due Date</th>
                           <th className="py-3 px-4">Payment Method</th>
                           <th className="py-3 px-4">Reference / UTR</th>
@@ -664,41 +678,80 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-navy-800 text-slate-700 dark:text-slate-300">
                         {rentPayments
-                          .filter(p => ledgerFilter === 'all' || p.status === ledgerFilter)
-                          .map((record) => (
-                            <tr key={record.id} className="hover:bg-slate-50/70 dark:hover:bg-navy-850/60 transition-colors">
-                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                                {record.billing_period}
-                              </td>
-                              <td className="py-3.5 px-4 font-semibold">
-                                {formatINR(record.amount_due)}
-                              </td>
-                              <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                                {formatINR(record.amount_paid)}
-                              </td>
-                              <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                                {formatDateIN(record.due_date)}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <span className="inline-flex items-center gap-1">
-                                  {record.payment_method || 'UPI'}
-                                </span>
-                              </td>
-                              <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                                {record.transaction_ref || '—'}
-                              </td>
-                              <td className="py-3.5 px-4">
-                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                  record.status === 'paid'
-                                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                                    : record.status === 'pending'
-                                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-                                    : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
-                                }`}>
-                                  {record.status === 'paid' ? <Check className="w-2.5 h-2.5" /> : <Clock className="w-2.5 h-2.5" />}
-                                  <span>{record.status}</span>
-                                </span>
-                              </td>
+                          .filter(p => {
+                            if (ledgerFilter === 'all') return true;
+                            if (ledgerFilter === 'paid') return p.status === 'paid';
+                            if (ledgerFilter === 'pending') return p.status === 'pending' || p.status === 'partially_paid';
+                            if (ledgerFilter === 'overdue') return p.status === 'overdue';
+                            return true;
+                          })
+                          .map((record) => {
+                            const unitLabel = property?.unit_number ? (property.unit_number.toLowerCase().startsWith('unit') ? property.unit_number : `Unit ${property.unit_number}`) : 'Unit 1';
+                            const pendingDue = Math.max(0, Number(record.amount_due) - Number(record.amount_paid || 0));
+
+                            return (
+                              <tr key={record.id} className="hover:bg-slate-50/70 dark:hover:bg-navy-850/60 transition-colors">
+                                <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                                  {record.billing_period}
+                                </td>
+                                <td className="py-3.5 px-4">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 font-extrabold text-xs border border-teal-200 dark:border-teal-800">
+                                      {unitLabel}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">{property?.name || 'Property'}</span>
+                                  </div>
+                                  <div className="text-[10px] text-slate-400 font-normal mt-0.5">
+                                    {property?.city || 'Bangalore'} {property?.address ? `• ${property.address}` : ''}
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
+                                  {formatINR(record.amount_due)}
+                                </td>
+                                <td className="py-3.5 px-4 font-bold text-emerald-600 dark:text-emerald-400">
+                                  {formatINR(record.amount_paid || 0)}
+                                </td>
+                                <td className="py-3.5 px-4 font-bold">
+                                  {pendingDue > 0 ? (
+                                    <span className="text-amber-600 dark:text-amber-400">{formatINR(pendingDue)}</span>
+                                  ) : (
+                                    <span className="text-emerald-600 dark:text-emerald-400 font-semibold">₹0 (Paid)</span>
+                                  )}
+                                </td>
+                                <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                                  {formatDateIN(record.due_date)}
+                                </td>
+                                <td className="py-3.5 px-4">
+                                  <span className="inline-flex items-center gap-1">
+                                    {record.payment_method || 'UPI'}
+                                  </span>
+                                </td>
+                                <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                  {record.transaction_ref || '—'}
+                                </td>
+                                <td className="py-3.5 px-4">
+                                  {record.status === 'paid' ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                                      <CheckCircle2 className="w-2.5 h-2.5 text-emerald-500" />
+                                      <span>Paid</span>
+                                    </span>
+                                  ) : record.status === 'partially_paid' ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800">
+                                      <Clock className="w-2.5 h-2.5 text-blue-500" />
+                                      <span>Partially Paid</span>
+                                    </span>
+                                  ) : record.status === 'overdue' ? (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-800">
+                                      <AlertCircle className="w-2.5 h-2.5 text-rose-500" />
+                                      <span>{Number(record.amount_paid || 0) > 0 ? 'Overdue (Partial)' : 'Overdue'}</span>
+                                    </span>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800">
+                                      <Clock className="w-2.5 h-2.5 text-amber-500" />
+                                      <span>Pending</span>
+                                    </span>
+                                  )}
+                                </td>
                               <td className="py-3.5 px-4 text-right">
                                 {record.receipt_number ? (
                                   <button
@@ -739,7 +792,8 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
                                 )}
                               </td>
                             </tr>
-                          ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>

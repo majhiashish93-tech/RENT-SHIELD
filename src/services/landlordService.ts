@@ -287,34 +287,56 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
     const activities: ActivityLog[] = (activitiesRes.data as ActivityLog[]) || [];
     const invitations: TenancyInvitation[] = (invRes.data as TenancyInvitation[]) || [];
 
-    // 6. Calculate real statistics from database records
+    // 6. Ensure every active tenancy has a rent obligation represented
     const now = new Date();
-    const currentMonthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const currentBillingPeriod = getCurrentBillingPeriod();
+    const activeTenancies = tenancies.filter(t => t.status === 'active');
+    activeTenancies.forEach(t => {
+      const hasPayment = payments.some(p => p.tenancy_id === t.id);
+      if (!hasPayment) {
+        const dueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(t.due_day_of_month || 5).padStart(2, '0')}`;
+        payments.push({
+          id: `synth-${t.id}`,
+          tenancy_id: t.id,
+          billing_period: currentBillingPeriod,
+          amount_due: Number(t.rent_amount),
+          amount_paid: 0,
+          due_date: dueDate,
+          status: 'pending',
+          receipt_number: `INV-${t.id.slice(0, 6)}`,
+          notes: 'Standard Monthly Rent Obligation',
+          created_at: now.toISOString(),
+          updated_at: now.toISOString(),
+          transactions: [],
+        });
+      }
+    });
 
-    // Total collected this month: sum of non-reversed rent transactions in current month
-    const totalCollectedCurrentMonth = paymentTransactions.length > 0
-      ? paymentTransactions
-          .filter(t => !t.is_reversal && (t.payment_date?.startsWith(currentMonthPrefix) || t.created_at?.startsWith(currentMonthPrefix)))
-          .reduce((sum, t) => sum + Number(t.amount || 0), 0)
-      : payments
-          .filter(p => (p.status === 'paid' || p.status === 'partially_paid') && (p.payment_date?.startsWith(currentMonthPrefix) || p.billing_period?.toLowerCase() === currentBillingPeriod.toLowerCase()))
-          .reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
+    // Total due rent across all obligations
+    const totalRentDueCurrentMonth = payments.reduce((sum, p) => sum + Number(p.amount_due || 0), 0);
+
+    // Total collected rent: accurately sum non-reversed transactions and payments
+    const validTransactionsSum = paymentTransactions
+      .filter(t => !t.is_reversal)
+      .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+    const paymentsPaidSum = payments.reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
+    const totalCollectedCurrentMonth = Math.max(validTransactionsSum, paymentsPaidSum);
 
     // Active tenancies & occupancy
-    const activeTenancies = tenancies.filter(t => t.status === 'active');
     const occupiedUnitsCount = activeTenancies.length;
     const totalUnitsCount = Math.max(units.length, properties.length);
     const occupancyRate = totalUnitsCount > 0 ? Math.round((occupiedUnitsCount / totalUnitsCount) * 100) : 0;
 
-    // Total expected rent for active tenancies this month
-    const totalRentDueCurrentMonth = activeTenancies.reduce((sum, t) => sum + (Number(t.rent_amount) || 0), 0);
-    const totalOutstandingCurrentMonth = Math.max(0, totalRentDueCurrentMonth - totalCollectedCurrentMonth);
+    // Total outstanding rent / pending dues across all units
+    const totalOutstandingCurrentMonth = payments.reduce(
+      (sum, p) => sum + Math.max(0, Number(p.amount_due) - Number(p.amount_paid || 0)),
+      0
+    );
 
     // Overdue calculations
     const overduePayments = payments.filter(p => p.status === 'overdue');
     const overdueCount = overduePayments.length;
-    const totalOverdueAmount = overduePayments.reduce((sum, p) => sum + Math.max(0, Number(p.amount_due) - Number(p.amount_paid)), 0);
+    const totalOverdueAmount = overduePayments.reduce((sum, p) => sum + Math.max(0, Number(p.amount_due) - Number(p.amount_paid || 0)), 0);
 
     // Utility pending
     const totalUtilitiesPending = utilityBills

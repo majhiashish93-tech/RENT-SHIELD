@@ -885,11 +885,11 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
-                    <p className="text-[11px] text-slate-400 font-medium">Outstanding Rent</p>
-                    <span className="text-[9px] text-amber-300/80 font-mono">Database</span>
+                    <p className="text-[11px] text-slate-400 font-medium">Pending Rent Dues</p>
+                    <span className="text-[9px] text-amber-300/80 font-mono">Ledger Balance</span>
                   </div>
                   <p className="text-lg font-bold text-amber-300 mt-0.5">₹{stats.totalOutstandingCurrentMonth.toLocaleString('en-IN')}</p>
-                  <p className="text-[10px] text-amber-400">Current billing cycle</p>
+                  <p className="text-[10px] text-amber-400">{stats.totalOutstandingCurrentMonth > 0 ? 'Unpaid rent balance' : 'All obligations settled'}</p>
                 </div>
                 <div>
                   <div className="flex items-center justify-between">
@@ -1125,13 +1125,13 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                           <table className="w-full text-left border-collapse text-xs">
                             <thead>
                               <tr className="bg-slate-50 dark:bg-navy-850 border-b border-slate-200 dark:border-navy-800 text-slate-600 dark:text-slate-300 font-bold">
-                                <th className="py-3 px-4">Property / Unit</th>
+                                <th className="py-3 px-4">Apartment Unit &amp; Property</th>
                                 <th className="py-3 px-4">Tenant Name</th>
                                 <th className="py-3 px-4">Billing Month</th>
                                 <th className="py-3 px-4">Due Date</th>
                                 <th className="py-3 px-4">Amount Due</th>
                                 <th className="py-3 px-4">Amount Paid</th>
-                                <th className="py-3 px-4">Balance</th>
+                                <th className="py-3 px-4">Pending Due</th>
                                 <th className="py-3 px-4">Status</th>
                                 <th className="py-3 px-4 text-right">Actions</th>
                               </tr>
@@ -1140,15 +1140,21 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                               {dashboardData.payments.map((p) => {
                                 const tenancy = dashboardData.tenancies.find(t => t.id === p.tenancy_id);
                                 const unitObj = dashboardData.units.find(u => u.id === tenancy?.property_unit_id);
-                                const unitNumber = unitObj ? `Unit ${unitObj.unit_number}` : tenancy?.property?.unit_number || 'Unit 1';
+                                const rawUnit = unitObj?.unit_number || tenancy?.property?.unit_number || 'Unit 1';
+                                const unitNumber = rawUnit.toLowerCase().startsWith('unit') ? rawUnit : `Unit ${rawUnit}`;
                                 const balance = Math.max(0, Number(p.amount_due) - Number(p.amount_paid || 0));
 
                                 return (
                                   <tr key={p.id} className="hover:bg-slate-50/60 dark:hover:bg-navy-850/50 transition-colors">
                                     <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                                      {tenancy?.property?.name || 'Property'}
-                                      <div className="text-[10px] text-slate-400 font-normal">
-                                        {unitNumber} &bull; {tenancy?.property?.city}
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/70 text-teal-700 dark:text-teal-300 font-extrabold text-xs border border-teal-200 dark:border-teal-800">
+                                          {unitNumber}
+                                        </span>
+                                        <span className="text-xs font-semibold">{tenancy?.property?.name || 'Property'}</span>
+                                      </div>
+                                      <div className="text-[10px] text-slate-400 font-normal mt-0.5">
+                                        {tenancy?.property?.city || 'Bangalore'} {tenancy?.property?.address ? `• ${tenancy.property.address}` : ''}
                                       </div>
                                     </td>
                                     <td className="py-3.5 px-4 font-medium text-slate-700 dark:text-slate-300">
@@ -1173,7 +1179,7 @@ export const LandlordDashboard: React.FC<LandlordDashboardProps> = ({
                                       {balance > 0 ? (
                                         <span className="text-amber-600 dark:text-amber-400">{formatINR(balance)}</span>
                                       ) : (
-                                        <span className="text-slate-400 dark:text-slate-500">₹0</span>
+                                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">₹0 (Paid)</span>
                                       )}
                                     </td>
                                     <td className="py-3.5 px-4">

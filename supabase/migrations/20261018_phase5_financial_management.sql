@@ -57,12 +57,12 @@ CREATE TABLE IF NOT EXISTS public.rent_payment_transactions (
   payment_date TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
   transaction_ref TEXT,
   receipt_number TEXT UNIQUE NOT NULL,
-  recorded_by UUID NOT NULL REFERENCES public.profiles(id),
+  recorded_by UUID NOT NULL REFERENCES auth.users(id),
   notes TEXT,
   is_reversal BOOLEAN NOT NULL DEFAULT false,
   reversal_reason TEXT,
   reversed_at TIMESTAMPTZ,
-  reversed_by UUID REFERENCES public.profiles(id),
+  reversed_by UUID REFERENCES auth.users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
@@ -149,12 +149,12 @@ CREATE TABLE IF NOT EXISTS public.utility_payment_transactions (
   payment_date TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
   transaction_ref TEXT,
   receipt_number TEXT UNIQUE NOT NULL,
-  recorded_by UUID NOT NULL REFERENCES public.profiles(id),
+  recorded_by UUID NOT NULL REFERENCES auth.users(id),
   notes TEXT,
   is_reversal BOOLEAN NOT NULL DEFAULT false,
   reversal_reason TEXT,
   reversed_at TIMESTAMPTZ,
-  reversed_by UUID REFERENCES public.profiles(id),
+  reversed_by UUID REFERENCES auth.users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
@@ -196,7 +196,7 @@ CREATE TABLE IF NOT EXISTS public.security_deposit_transactions (
   reason TEXT,
   payment_method TEXT,
   transaction_ref TEXT,
-  recorded_by UUID NOT NULL REFERENCES public.profiles(id),
+  recorded_by UUID NOT NULL REFERENCES auth.users(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
@@ -657,7 +657,7 @@ BEGIN
 
   v_available := v_deposit.deposit_amount - v_deposit.deductions_amount - v_deposit.amount_returned;
   IF p_amount > v_available THEN
-    RAISE EXCEPTION 'Deduction of ₹% exceeds available deposit balance of ₹%', p_amount, v_available;
+    RAISE EXCEPTION 'Deduction of INR % exceeds available deposit balance of INR %', p_amount, v_available;
   END IF;
 
   v_new_deductions := v_deposit.deductions_amount + p_amount;
@@ -785,7 +785,7 @@ BEGIN
 
   v_available := v_deposit.deposit_amount - v_deposit.deductions_amount - v_deposit.amount_returned;
   IF p_amount > v_available THEN
-    RAISE EXCEPTION 'Refund of ₹% exceeds remaining deposit balance of ₹%', p_amount, v_available;
+    RAISE EXCEPTION 'Refund of INR % exceeds remaining deposit balance of INR %', p_amount, v_available;
   END IF;
 
   v_new_refund := v_deposit.amount_returned + p_amount;

@@ -262,7 +262,8 @@ export const PropertyDetailsModal: React.FC<PropertyDetailsModalProps> = ({
           ) : (
             <div className="border border-slate-200 dark:border-navy-800 rounded-2xl overflow-hidden divide-y divide-slate-100 dark:divide-navy-800">
               {propertyUnits.map((u) => {
-                const isOccupied = u.occupancy_status === 'occupied';
+                const unitTenancy = tenancies.find(t => t.property_unit_id === u.id && t.status === 'active');
+                const isOccupied = u.occupancy_status === 'occupied' || Boolean(unitTenancy);
                 const isMaintenance = u.occupancy_status === 'maintenance';
 
                 return (
@@ -288,6 +289,7 @@ export const PropertyDetailsModal: React.FC<PropertyDetailsModalProps> = ({
                         </div>
                         <p className="text-[11px] text-slate-400">
                           {u.bedrooms} Bed &bull; {u.bathrooms} Bath &bull; Rent: {formatINR(u.monthly_rent || property.monthly_rent || 0)}/mo
+                          {unitTenancy ? ` • Leased to ${unitTenancy.tenant?.full_name || unitTenancy.tenant?.email || 'Tenant'}` : ''}
                         </p>
                       </div>
                     </div>
