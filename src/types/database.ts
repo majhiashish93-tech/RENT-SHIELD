@@ -199,9 +199,44 @@ export interface DbRentalDocument {
   upload_date: string;
 }
 
-export type TicketCategory = 'Plumbing' | 'Electrical' | 'Appliance' | 'HVAC' | 'Structural' | 'General';
+export type TicketCategory = 
+  | 'Plumbing' 
+  | 'Electrical' 
+  | 'Water' 
+  | 'Cleaning' 
+  | 'Structural Damage' 
+  | 'Security' 
+  | 'Appliance' 
+  | 'HVAC' 
+  | 'General' 
+  | 'Other';
+
 export type TicketPriority = 'Low' | 'Medium' | 'High' | 'Urgent';
-export type TicketStatus = 'Reported' | 'In Progress' | 'Resolved';
+export type TicketStatus = 'Submitted' | 'Reported' | 'In Progress' | 'Resolved' | 'Reopened';
+
+export interface TicketHistoryItem {
+  id: string;
+  ticket_id: string;
+  previous_status?: string | null;
+  new_status: TicketStatus;
+  changed_by?: string | null;
+  notes?: string | null;
+  created_at: string;
+  changed_by_profile?: UserProfile | null;
+}
+
+export interface TicketMessage {
+  id: string;
+  ticket_id: string;
+  sender_id: string;
+  sender_role: 'tenant' | 'landlord' | 'admin';
+  message: string;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_url?: string | null;
+  created_at: string;
+  sender_profile?: UserProfile | null;
+}
 
 export interface DbMaintenanceTicket {
   id: string;
@@ -215,8 +250,18 @@ export interface DbMaintenanceTicket {
   reported_date: string;
   estimated_resolution?: string;
   photos_count: number;
+  attachment_path?: string | null;
+  attachment_name?: string | null;
+  attachment_url?: string | null;
+  resolution_notes?: string | null;
+  resolved_at?: string | null;
+  reopened_at?: string | null;
+  reopened_reason?: string | null;
   created_at?: string;
   updated_at?: string;
+  tenancy?: Tenancy;
+  history?: TicketHistoryItem[];
+  messages?: TicketMessage[];
 }
 
 export type NotificationType = 

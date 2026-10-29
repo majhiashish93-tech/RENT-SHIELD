@@ -20,7 +20,10 @@ import {
   RefreshCw,
   CreditCard,
   Activity,
-  Check
+  Check,
+  Search,
+  Paperclip,
+  ChevronRight
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
 import type { 
@@ -36,15 +39,16 @@ import type {
 import { 
   fetchTenantDashboardData, 
   recordRentPayment, 
-  createMaintenanceTicket, 
   uploadRentalDocument, 
   payUtilityBill, 
   registerTenantLease,
   formatINR, 
   formatDateIN 
 } from '../../services/tenantService';
+import { createMaintenanceComplaint } from '../../services/maintenanceService';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { SubmitTicketModal } from './SubmitTicketModal';
+import { ComplaintDetailsModal } from './ComplaintDetailsModal';
 import { UploadDocumentModal } from './UploadDocumentModal';
 import { RegisterRentalModal } from './RegisterRentalModal';
 import { TenantEmptyState } from './TenantEmptyState';
@@ -77,11 +81,15 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
 
   // Filters
   const [ledgerFilter, setLedgerFilter] = useState<'all' | 'paid' | 'pending' | 'overdue'>('all');
-  const [ticketFilter, setTicketFilter] = useState<'all' | 'Reported' | 'In Progress' | 'Resolved'>('all');
+  const [ticketFilter, setTicketFilter] = useState<'all' | 'Submitted' | 'In Progress' | 'Resolved' | 'Reopened'>('all');
+  const [ticketCategoryFilter, setTicketCategoryFilter] = useState<string>('all');
+  const [ticketSearchQuery, setTicketSearchQuery] = useState('');
 
   // Modals
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [ticketDetailsOpen, setTicketDetailsOpen] = useState(false);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [documentModalOpen, setDocumentModalOpen] = useState(false);
   const [registerRentalModalOpen, setRegisterRentalModalOpen] = useState(false);
   const [payUtilityModalOpen, setPayUtilityModalOpen] = useState(false);
@@ -196,17 +204,19 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
     description: string;
     category: TicketCategory;
     priority: TicketPriority;
+    attachmentFile?: File | null;
   }) => {
     if (!user?.id) return { success: false, error: 'User not signed in' };
-    const res = await createMaintenanceTicket({
+    const res = await createMaintenanceComplaint({
       ...params,
       userId: user.id,
+      landlordId: dashboardData?.landlord?.id,
     });
     if (res.error) {
       return { success: false, error: res.error };
     }
     await loadData();
-    showToast(`Complaint ticket #${res.data?.ticket_number} dispatched to property manager`);
+    showToast(`Complaint #${res.data?.ticket_number} dispatched to property manager`);
     return { success: true };
   };
 
@@ -879,99 +889,225 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
               </div>
             )}
 
-            {/* TAB 3: MAINTENANCE TICKETS */}
+            {/* TAB 3: MAINTENANCE TICKETS & COMPLAINTS */}
             {activeTab === 'tickets' && (
               <div className="space-y-4">
-                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-4 sm:p-5 flex items-center justify-between flex-wrap gap-3">
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                      Maintenance Complaints & Repairs
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Report plumbing, electrical, and structural issues directly to property management
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="flex bg-slate-100 dark:bg-navy-800 p-1 rounded-xl text-xs font-semibold">
-                      {(['all', 'Reported', 'In Progress', 'Resolved'] as const).map(filter => (
-                        <button
-                          key={filter}
-                          onClick={() => setTicketFilter(filter)}
-                          className={`px-2.5 py-1 rounded-lg transition-colors ${
-                            ticketFilter === filter
-                              ? 'bg-white dark:bg-navy-900 text-teal-600 dark:text-teal-400 shadow-xs'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                          }`}
-                        >
-                          {filter}
-                        </button>
-                      ))}
+                {/* Header & Controls Panel */}
+                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>Maintenance Complaints &amp; Repairs</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
+                          {tickets.length} Registered
+                        </span>
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Official repair tickets dispatched directly to property management with audit timeline
+                      </p>
                     </div>
 
                     <button
                       onClick={() => setTicketModalOpen(true)}
-                      className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
+                      className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
                     >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Submit Complaint</span>
+                      <Plus className="w-4 h-4" />
+                      <span>File New Complaint</span>
                     </button>
+                  </div>
+
+                  {/* Filter Toolbar: Search + Status + Category */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-navy-800">
+                    
+                    {/* Search */}
+                    <div className="relative flex-1 max-w-sm">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={ticketSearchQuery}
+                        onChange={(e) => setTicketSearchQuery(e.target.value)}
+                        placeholder="Search ticket #, title, category..."
+                        className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {/* Status Pills */}
+                      <div className="flex bg-slate-100 dark:bg-navy-800 p-1 rounded-xl text-xs font-semibold overflow-x-auto">
+                        {(['all', 'Submitted', 'In Progress', 'Resolved', 'Reopened'] as const).map(filter => (
+                          <button
+                            key={filter}
+                            onClick={() => setTicketFilter(filter)}
+                            className={`px-2.5 py-1 rounded-lg whitespace-nowrap transition-colors ${
+                              ticketFilter === filter
+                                ? 'bg-white dark:bg-navy-900 text-teal-600 dark:text-teal-400 shadow-xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {filter}
+                          </button>
+                        ))}
+                      </div>
+
+                      {/* Category Selector */}
+                      <select
+                        value={ticketCategoryFilter}
+                        onChange={(e) => setTicketCategoryFilter(e.target.value)}
+                        className="px-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-slate-700 dark:text-slate-300 font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      >
+                        <option value="all">All Categories</option>
+                        <option value="Plumbing">Plumbing</option>
+                        <option value="Electrical">Electrical</option>
+                        <option value="Water">Water</option>
+                        <option value="Cleaning">Cleaning</option>
+                        <option value="Structural Damage">Structural</option>
+                        <option value="Security">Security</option>
+                        <option value="Appliance">Appliance</option>
+                        <option value="HVAC">HVAC / AC</option>
+                        <option value="Other">Other</option>
+                      </select>
+                    </div>
+
                   </div>
                 </div>
 
-                {tickets.length === 0 ? (
-                  <div className="bg-white dark:bg-navy-900 rounded-2xl p-12 text-center text-slate-500 dark:text-slate-400 text-xs border border-slate-200 dark:border-navy-800">
-                    No maintenance tickets reported. Your home is fully serviced!
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {tickets
-                      .filter(t => ticketFilter === 'all' || t.status === ticketFilter)
-                      .map((t) => (
-                        <div key={t.id} className="bg-white dark:bg-navy-900 rounded-2xl p-5 shadow-card border border-slate-200 dark:border-navy-800 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <span className="font-mono text-xs font-bold text-teal-600 dark:text-teal-400">
+                {/* Complaint Cards Grid */}
+                {(() => {
+                  const filteredTickets = tickets.filter(t => {
+                    if (ticketFilter !== 'all') {
+                      if (ticketFilter === 'Submitted' && (t.status === 'Submitted' || t.status === 'Reported')) {
+                        // match
+                      } else if (t.status !== ticketFilter) {
+                        return false;
+                      }
+                    }
+
+                    if (ticketCategoryFilter !== 'all' && t.category.toLowerCase() !== ticketCategoryFilter.toLowerCase()) {
+                      return false;
+                    }
+
+                    if (ticketSearchQuery.trim()) {
+                      const q = ticketSearchQuery.toLowerCase();
+                      const matchNum = t.ticket_number?.toLowerCase().includes(q);
+                      const matchTitle = t.title?.toLowerCase().includes(q);
+                      const matchDesc = t.description?.toLowerCase().includes(q);
+                      const matchCat = t.category?.toLowerCase().includes(q);
+                      if (!matchNum && !matchTitle && !matchDesc && !matchCat) return false;
+                    }
+
+                    return true;
+                  });
+
+                  if (filteredTickets.length === 0) {
+                    return (
+                      <div className="bg-white dark:bg-navy-900 rounded-2xl p-12 text-center text-slate-500 dark:text-slate-400 text-xs border border-slate-200 dark:border-navy-800">
+                        <Wrench className="w-10 h-10 mx-auto mb-3 text-slate-300 dark:text-slate-700" />
+                        <p className="font-bold text-slate-700 dark:text-slate-300 text-sm mb-1">
+                          {tickets.length === 0 ? 'Zero Complaints Recorded' : 'No matching complaints found'}
+                        </p>
+                        <p className="text-xs max-w-sm mx-auto mb-4">
+                          {tickets.length === 0
+                            ? 'Your leased unit is in good condition. If any maintenance issues arise, file a complaint anytime.'
+                            : 'Try adjusting your search query, category, or status filter.'}
+                        </p>
+                        {tickets.length === 0 && (
+                          <button
+                            onClick={() => setTicketModalOpen(true)}
+                            className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white rounded-xl text-xs font-bold transition-all shadow-xs"
+                          >
+                            File First Complaint
+                          </button>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredTickets.map((t) => (
+                        <div
+                          key={t.id}
+                          onClick={() => {
+                            setSelectedTicketId(t.id);
+                            setTicketDetailsOpen(true);
+                          }}
+                          className="bg-white dark:bg-navy-900 rounded-2xl p-5 shadow-card border border-slate-200 dark:border-navy-800 space-y-3.5 hover:border-teal-500/50 hover:shadow-elevated transition-all cursor-pointer group relative overflow-hidden"
+                        >
+                          {/* Top Bar: Reference + Badges */}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono text-xs font-extrabold text-teal-600 dark:text-teal-400 group-hover:underline">
                               #{t.ticket_number}
                             </span>
-                            <div className="flex items-center gap-2">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                            
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {/* Priority */}
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider ${
                                 t.priority === 'Urgent'
-                                  ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                                  ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900'
                                   : t.priority === 'High'
-                                  ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300'
+                                  ? 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900'
                                   : 'bg-slate-100 dark:bg-navy-800 text-slate-700 dark:text-slate-300'
                               }`}>
                                 {t.priority}
                               </span>
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+
+                              {/* Status */}
+                              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
                                 t.status === 'Resolved'
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                                  : 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800'
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800'
+                                  : t.status === 'In Progress'
+                                  ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800'
+                                  : t.status === 'Reopened'
+                                  ? 'bg-purple-100 dark:bg-purple-950/70 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800'
+                                  : 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800'
                               }`}>
-                                {t.status}
+                                {t.status === 'Reported' ? 'Submitted' : t.status}
                               </span>
                             </div>
                           </div>
 
+                          {/* Title & Description */}
                           <div>
-                            <h4 className="font-bold text-sm text-slate-900 dark:text-white">
+                            <h4 className="font-bold text-sm text-slate-900 dark:text-white group-hover:text-teal-600 dark:group-hover:text-teal-400 transition-colors">
                               {t.title}
                             </h4>
                             {t.description && (
-                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
                                 {t.description}
                               </p>
                             )}
                           </div>
 
-                          <div className="pt-2 border-t border-slate-100 dark:border-navy-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                            <span>Category: <strong>{t.category}</strong></span>
-                            <span>{t.estimated_resolution || 'Under review'}</span>
+                          {/* Unit info & Attachment pills */}
+                          <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-navy-800 font-semibold text-slate-700 dark:text-slate-300">
+                              {t.category}
+                            </span>
+                            <span>&bull;</span>
+                            <span>Reported {formatDateIN(t.reported_date)}</span>
+                            {t.photos_count > 0 && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-teal-600 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/50 px-2 py-0.5 rounded border border-teal-200 dark:border-teal-800">
+                                <Paperclip className="w-3 h-3" />
+                                <span>Attached Photo</span>
+                              </span>
+                            )}
+                          </div>
+
+                          {/* Bottom Action Footer */}
+                          <div className="pt-3 border-t border-slate-100 dark:border-navy-800 flex items-center justify-between text-xs font-semibold text-teal-600 dark:text-teal-400">
+                            <span className="text-[11px] text-slate-400 font-normal">
+                              {t.status === 'Resolved' ? 'Verified by landlord' : t.estimated_resolution || 'Under review'}
+                            </span>
+                            <span className="inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                              <span>Timeline &amp; Discussion</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </span>
                           </div>
                         </div>
                       ))}
-                  </div>
-                )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -1250,6 +1386,19 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
           onSubmit={handleCreateTicket}
         />
       )}
+
+      {/* MODAL 2B: COMPLAINT DETAILS, TIMELINE & MESSAGES */}
+      <ComplaintDetailsModal
+        isOpen={ticketDetailsOpen}
+        onClose={() => {
+          setTicketDetailsOpen(false);
+          setSelectedTicketId(null);
+        }}
+        ticketId={selectedTicketId}
+        currentUserId={user?.id || ''}
+        currentUserRole="tenant"
+        onTicketUpdated={loadData}
+      />
 
       {/* MODAL 3: UPLOAD DOCUMENT */}
       {dashboardData?.tenancy && (

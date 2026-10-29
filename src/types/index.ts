@@ -46,16 +46,34 @@ export interface DashboardMetric {
   type?: 'positive' | 'neutral' | 'urgent';
 }
 
+export type TicketCategory = 
+  | 'Plumbing' 
+  | 'Electrical' 
+  | 'Water' 
+  | 'Cleaning' 
+  | 'Structural Damage' 
+  | 'Security' 
+  | 'Appliance' 
+  | 'HVAC' 
+  | 'General' 
+  | 'Other';
+
+export type TicketPriority = 'Low' | 'Medium' | 'High' | 'Urgent';
+export type TicketStatus = 'Submitted' | 'Reported' | 'In Progress' | 'Resolved' | 'Reopened';
+
 export interface MaintenanceTicket {
   id: string;
   unit: string;
   title: string;
-  category: 'Plumbing' | 'Electrical' | 'Appliance' | 'HVAC' | 'General';
-  status: 'Reported' | 'In Progress' | 'Resolved';
-  priority: 'High' | 'Medium' | 'Low';
+  category: TicketCategory;
+  status: TicketStatus;
+  priority: TicketPriority;
   dateReported: string;
   estimatedResolution: string;
   photosCount: number;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  notes?: string;
 }
 
 export interface RentRecord {
