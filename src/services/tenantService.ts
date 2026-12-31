@@ -329,7 +329,7 @@ export async function recordRentPayment(params: {
       newTotalPaid = Number(existingPayment.amount_paid || 0) + Number(params.amountPaid);
       newStatus = derivePaymentStatus(existingPayment.amount_due, newTotalPaid, existingPayment.due_date);
 
-      await supabase
+      const { error: updateErr } = await supabase
         .from('rent_payments')
         .update({
           amount_paid: newTotalPaid,
@@ -340,6 +340,10 @@ export async function recordRentPayment(params: {
           updated_at: nowIso,
         })
         .eq('id', existingPayment.id);
+
+      if (updateErr) {
+        return { data: null, error: updateErr.message };
+      }
     } else {
       newTotalPaid = Number(params.amountPaid);
       newStatus = derivePaymentStatus(params.amountDue, newTotalPaid, effectiveDate);
@@ -741,7 +745,7 @@ export async function registerTenantLease(params: {
       amount_due: params.monthlyRent,
       amount_paid: 0,
       due_date: dueDateStr,
-      status: 'pending',
+      status: derivePaymentStatus(params.monthlyRent, 0, dueDateStr),
       receipt_number: `INV-${Date.now().toString().slice(-6)}`,
       notes: 'Initial monthly rent obligation',
     });
@@ -968,19 +972,22 @@ export async function acceptTenancyInvitation(params: {
     const currentBillingPeriod = `${monthNames[now.getMonth()]} ${now.getFullYear()}`;
     const dueDateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(invData.due_day_of_month || 5).padStart(2, '0')}`;
 
-    await supabase.from('rent_payments').insert({
+    const { error: rentInsertErr } = await supabase.from('rent_payments').insert({
       tenancy_id: newTenancy.id,
       billing_period: currentBillingPeriod,
       amount_due: invData.rent_amount,
       amount_paid: 0,
       due_date: dueDateStr,
-      status: 'pending',
+      status: derivePaymentStatus(invData.rent_amount, 0, dueDateStr),
       receipt_number: `INV-${Date.now().toString().slice(-6)}`,
       notes: 'Initial monthly rent obligation',
     });
+    if (rentInsertErr) {
+      console.warn('Could not create initial rent invoice:', rentInsertErr.message);
+    }
 
     // 7. Mark invitation as accepted
-    await supabase
+    const { error: invUpdateErr } = await supabase
       .from('tenancy_invitations')
       .update({
         status: 'accepted',
@@ -989,6 +996,9 @@ export async function acceptTenancyInvitation(params: {
         updated_at: new Date().toISOString(),
       })
       .eq('id', invData.id);
+    if (invUpdateErr) {
+      return { data: null, error: `Tenancy created, but failed to finalize invitation: ${invUpdateErr.message}` };
+    }
 
     // 8. Notifications
     await Promise.all([

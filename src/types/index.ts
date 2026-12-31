@@ -103,11 +103,16 @@ export interface RentRecord {
 export interface RentalDocument {
   id: string;
   name: string;
-  category: 'Lease Agreement' | 'Inspection Report' | 'Deposit Receipt' | 'ID Verification';
+  category: 'Lease Agreement' | 'Rent Receipt' | 'Inspection Report' | 'Deposit Receipt' | 'Utility Bill' | 'ID Verification' | 'Other';
   fileSize: string;
   uploadDate: string;
   parties: string[];
   isVerified: boolean;
+  storagePath?: string;
+  mimeType?: string | null;
+  originalFilename?: string | null;
+  isArchived?: boolean;
+  notes?: string | null;
 }
 
 export interface UserProfile {

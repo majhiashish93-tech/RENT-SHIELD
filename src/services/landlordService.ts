@@ -287,13 +287,15 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
     const activities: ActivityLog[] = (activitiesRes.data as ActivityLog[]) || [];
     const invitations: TenancyInvitation[] = (invRes.data as TenancyInvitation[]) || [];
 
-    // 6. Ensure every active tenancy has a rent obligation represented
+    // 6. Ensure every active tenancy has a current-month rent obligation represented
     const now = new Date();
     const currentBillingPeriod = getCurrentBillingPeriod();
     const activeTenancies = tenancies.filter(t => t.status === 'active');
     activeTenancies.forEach(t => {
-      const hasPayment = payments.some(p => p.tenancy_id === t.id);
-      if (!hasPayment) {
+      const hasCurrentPeriodPayment = payments.some(
+        p => p.tenancy_id === t.id && p.billing_period === currentBillingPeriod
+      );
+      if (!hasCurrentPeriodPayment) {
         const dueDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(t.due_day_of_month || 5).padStart(2, '0')}`;
         payments.push({
           id: `synth-${t.id}`,
@@ -302,7 +304,7 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
           amount_due: Number(t.rent_amount),
           amount_paid: 0,
           due_date: dueDate,
-          status: 'pending',
+          status: derivePaymentStatus(Number(t.rent_amount), 0, dueDate),
           receipt_number: `INV-${t.id.slice(0, 6)}`,
           notes: 'Standard Monthly Rent Obligation',
           created_at: now.toISOString(),
@@ -315,12 +317,8 @@ export async function fetchLandlordDashboardData(landlordId: string): Promise<Se
     // Total due rent across all obligations
     const totalRentDueCurrentMonth = payments.reduce((sum, p) => sum + Number(p.amount_due || 0), 0);
 
-    // Total collected rent: accurately sum non-reversed transactions and payments
-    const validTransactionsSum = paymentTransactions
-      .filter(t => !t.is_reversal)
-      .reduce((sum, t) => sum + Number(t.amount || 0), 0);
-    const paymentsPaidSum = payments.reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
-    const totalCollectedCurrentMonth = Math.max(validTransactionsSum, paymentsPaidSum);
+    // Total collected rent: derived from payments (already reconciled from non-reversed transactions when present)
+    const totalCollectedCurrentMonth = payments.reduce((sum, p) => sum + Number(p.amount_paid || 0), 0);
 
     // Active tenancies & occupancy
     const occupiedUnitsCount = activeTenancies.length;
@@ -707,7 +705,7 @@ export async function recordLandlordPayment(params: {
       newTotalPaid = Number(existingPayment.amount_paid || 0) + Number(params.amountPaid);
       newStatus = derivePaymentStatus(existingPayment.amount_due, newTotalPaid, existingPayment.due_date);
 
-      await supabase
+      const { error: updateErr } = await supabase
         .from('rent_payments')
         .update({
           amount_paid: newTotalPaid,
@@ -718,6 +716,10 @@ export async function recordLandlordPayment(params: {
           updated_at: nowIso,
         })
         .eq('id', existingPayment.id);
+
+      if (updateErr) {
+        return { data: null, error: updateErr.message };
+      }
     } else {
       newTotalPaid = Number(params.amountPaid);
       newStatus = derivePaymentStatus(params.amountDue, newTotalPaid, effectiveDate);
@@ -852,7 +854,7 @@ export async function reversePaymentTransaction(params: {
 
     if (parentPayment) {
       const newStatus = derivePaymentStatus(parentPayment.amount_due, newTotalPaid, parentPayment.due_date);
-      await supabase
+      const { error: parentUpdateErr } = await supabase
         .from('rent_payments')
         .update({
           amount_paid: newTotalPaid,
@@ -860,6 +862,9 @@ export async function reversePaymentTransaction(params: {
           updated_at: nowIso,
         })
         .eq('id', params.rentPaymentId);
+      if (parentUpdateErr) {
+        return { data: null, error: parentUpdateErr.message };
+      }
     }
 
     // 4. Log activity

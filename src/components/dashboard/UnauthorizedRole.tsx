@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldX, ArrowRight, LogOut, ArrowLeft } from 'lucide-react';
+import { ShieldX, ArrowRight, LogOut } from 'lucide-react';
 import type { UserRole } from '../../types';
 
 interface UnauthorizedRoleProps {
@@ -7,7 +7,7 @@ interface UnauthorizedRoleProps {
   attemptedRole: UserRole;
   onGoToCorrectDashboard: () => void;
   onSignOut: () => void;
-  onBackToHome: () => void;
+  onBackToHome?: () => void;
 }
 
 export const UnauthorizedRole: React.FC<UnauthorizedRoleProps> = ({
@@ -15,7 +15,6 @@ export const UnauthorizedRole: React.FC<UnauthorizedRoleProps> = ({
   attemptedRole,
   onGoToCorrectDashboard,
   onSignOut,
-  onBackToHome,
 }) => {
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4">
@@ -57,14 +56,6 @@ export const UnauthorizedRole: React.FC<UnauthorizedRoleProps> = ({
           >
             <LogOut className="w-4 h-4 text-rose-500" />
             <span>Sign Out & Switch Account</span>
-          </button>
-
-          <button
-            onClick={onBackToHome}
-            className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white transition-colors pt-2"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Return to Landing Page</span>
           </button>
         </div>
 

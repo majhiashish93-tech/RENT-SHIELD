@@ -48,10 +48,14 @@ export function useNavigation() {
   const [currentRoute, setCurrentRoute] = useState<RoutePath>(() => 
     normalizeRoute(window.location.pathname)
   );
+  const [invitationToken, setInvitationToken] = useState<string | null>(() =>
+    getInvitationTokenFromUrl()
+  );
 
   useEffect(() => {
     const handleLocationChange = () => {
       setCurrentRoute(normalizeRoute(window.location.pathname));
+      setInvitationToken(getInvitationTokenFromUrl());
     };
 
     window.addEventListener('popstate', handleLocationChange);
@@ -68,10 +72,21 @@ export function useNavigation() {
     if (targetPath === '/') {
       window.history.pushState({}, '', window.location.origin + window.location.pathname);
       window.location.hash = '';
+      setInvitationToken(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
+      // Clear stale ?invite= query parameter when navigating away from /invite
+      if (targetPath !== '/invite' && window.location.search.includes('invite=')) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('invite');
+        window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        setInvitationToken(null);
+      }
       const hashEquivalent = targetPath.replace(/^\//, '');
       window.location.hash = hashEquivalent;
+      if (targetPath === '/invite') {
+        setInvitationToken(getInvitationTokenFromUrl());
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   }, []);
@@ -79,6 +94,6 @@ export function useNavigation() {
   return {
     currentRoute,
     navigate,
-    invitationToken: getInvitationTokenFromUrl(),
+    invitationToken,
   };
 }

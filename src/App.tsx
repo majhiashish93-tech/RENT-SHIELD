@@ -30,16 +30,20 @@ function AppContent() {
   // Theme state ('light' | 'dark')
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('rentshield_theme');
-    return saved === 'dark' ? 'dark' : 'light';
+    if (saved === 'dark' || saved === 'light') return saved;
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
   });
 
   useEffect(() => {
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (theme === 'dark') {
       document.documentElement.classList.add('dark');
       localStorage.setItem('rentshield_theme', 'dark');
+      metaTheme?.setAttribute('content', '#060c16');
     } else {
       document.documentElement.classList.remove('dark');
       localStorage.setItem('rentshield_theme', 'light');
+      metaTheme?.setAttribute('content', '#f8fafc');
     }
   }, [theme]);
 
@@ -48,8 +52,26 @@ function AppContent() {
   };
 
   // Auth context & routing
-  const { user, role, signOut, isRecoveryMode, clearRecoveryMode } = useAuth();
+  const { user, role, isLoading: isAuthLoading, signOut, isRecoveryMode, clearRecoveryMode } = useAuth();
   const { currentRoute, navigate, invitationToken } = useNavigation();
+
+  const resolvedRole: UserRole | null =
+    role || (user?.user_metadata?.role as UserRole | undefined) || null;
+
+  // Authenticated users never see the public landing page — route straight to their dashboard
+  useEffect(() => {
+    if (isAuthLoading || !user || isRecoveryMode || currentRoute === '/reset-password') return;
+    if (currentRoute === '/invite' || invitationToken) return;
+    if (currentRoute === '/') {
+      const target = resolvedRole === 'landlord' ? '/dashboard/landlord' : '/dashboard/tenant';
+      navigate(target);
+    }
+  }, [isAuthLoading, user, resolvedRole, isRecoveryMode, currentRoute, invitationToken, navigate]);
+
+  const handleSignOutToLanding = async () => {
+    await signOut();
+    navigate('/');
+  };
 
   // Modal states
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -197,7 +219,21 @@ function AppContent() {
   }
 
   // ROUTE 2: TENANT DASHBOARD (/dashboard/tenant)
-  if (currentRoute === '/dashboard/tenant') {
+  // Also prevent flashing the landing page while checking auth or redirecting an active user
+  const shouldShowDashboardRedirect = currentRoute === '/';
+
+  if (shouldShowDashboardRedirect && isAuthLoading) {
+    return (
+      <div className="min-h-screen bg-white dark:bg-navy-950 text-slate-800 dark:text-slate-100 flex flex-col items-center justify-center gap-3 font-sans">
+        <div className="w-8 h-8 rounded-full border-2 border-teal-500/30 border-t-teal-500 animate-spin" />
+        <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          Loading RentShield...
+        </p>
+      </div>
+    );
+  }
+
+  if (currentRoute === '/dashboard/tenant' || (shouldShowDashboardRedirect && user && resolvedRole !== 'landlord')) {
     // 2a. Guard: Unauthenticated
     if (!user) {
       return (
@@ -259,8 +295,7 @@ function AppContent() {
               currentRole="landlord"
               attemptedRole="tenant"
               onGoToCorrectDashboard={() => navigate('/dashboard/landlord')}
-              onSignOut={() => signOut()}
-              onBackToHome={() => navigate('/')}
+              onSignOut={handleSignOutToLanding}
             />
           </main>
         </div>
@@ -289,7 +324,7 @@ function AppContent() {
   }
 
   // ROUTE 3: LANDLORD DASHBOARD (/dashboard/landlord)
-  if (currentRoute === '/dashboard/landlord') {
+  if (currentRoute === '/dashboard/landlord' || (shouldShowDashboardRedirect && user && resolvedRole === 'landlord')) {
     // 3a. Guard: Unauthenticated
     if (!user) {
       return (
@@ -351,8 +386,7 @@ function AppContent() {
               currentRole="tenant"
               attemptedRole="landlord"
               onGoToCorrectDashboard={() => navigate('/dashboard/tenant')}
-              onSignOut={() => signOut()}
-              onBackToHome={() => navigate('/')}
+              onSignOut={handleSignOutToLanding}
             />
           </main>
         </div>

@@ -200,7 +200,7 @@ export const TenancyDetailsModal: React.FC<TenancyDetailsModalProps> = ({
                       type="button"
                       onClick={() => setShowConfirmTerminate(false)}
                       disabled={isTerminating}
-                      className="px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-white/60 rounded-lg"
+                      className="px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-navy-800/60 rounded-lg"
                     >
                       Cancel
                     </button>

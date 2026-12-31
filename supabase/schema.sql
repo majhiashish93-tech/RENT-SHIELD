@@ -484,13 +484,20 @@ CREATE POLICY "Tenancy parties insert maintenance tickets"
   );
 
 DROP POLICY IF EXISTS "Tenancy parties update maintenance tickets" ON public.maintenance_tickets;
-CREATE POLICY "Tenancy parties update maintenance tickets"
+CREATE POLICY "Landlords update maintenance tickets"
   ON public.maintenance_tickets FOR UPDATE
   USING (
     EXISTS (
       SELECT 1 FROM public.tenancies t 
       WHERE t.id = public.maintenance_tickets.tenancy_id 
-      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+      AND t.landlord_id = auth.uid()
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.maintenance_tickets.tenancy_id 
+      AND t.landlord_id = auth.uid()
     )
   );
 
@@ -2079,11 +2086,27 @@ BEGIN
 
   SELECT * INTO v_tenancy
   FROM public.tenancies
-  WHERE id = p_tenancy_id AND (tenant_id = v_caller OR landlord_id = v_caller)
+  WHERE id = p_tenancy_id
+    AND status = 'active'
+    AND (tenant_id = v_caller OR landlord_id = v_caller)
   LIMIT 1;
 
   IF v_tenancy IS NULL THEN
     RAISE EXCEPTION 'Unauthorized: You are not an active party to this tenancy';
+  END IF;
+
+  IF trim(COALESCE(p_title, '')) = '' THEN
+    RAISE EXCEPTION 'Complaint title is required';
+  END IF;
+  IF trim(COALESCE(p_description, '')) = '' THEN
+    RAISE EXCEPTION 'Complaint description is required';
+  END IF;
+
+  IF p_attachment_path IS NOT NULL AND p_attachment_path != '' THEN
+    IF split_part(p_attachment_path, '/', 1) != p_tenancy_id::text
+       AND split_part(p_attachment_path, '/', 2) != p_tenancy_id::text THEN
+      RAISE EXCEPTION 'Unauthorized: Attachment path does not belong to this tenancy';
+    END IF;
   END IF;
 
   v_ticket_num := 'CMP-' || to_char(now(), 'YYYYMM') || '-' || lpad((floor(random() * 9000 + 1000))::text, 4, '0');
@@ -2217,6 +2240,17 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized: You are not authorized to update this complaint';
   END IF;
 
+  IF v_caller != v_tenancy.landlord_id THEN
+    RAISE EXCEPTION 'Unauthorized: Only the property landlord can change complaint status or priority';
+  END IF;
+
+  IF p_new_status NOT IN ('Submitted', 'Reported', 'In Progress', 'Resolved', 'Reopened') THEN
+    RAISE EXCEPTION 'Invalid complaint status: %', p_new_status;
+  END IF;
+  IF p_new_status = 'Resolved' AND trim(COALESCE(p_resolution_notes, '')) = '' THEN
+    RAISE EXCEPTION 'Resolution notes are required when marking a complaint as Resolved';
+  END IF;
+
   v_prev_status := v_ticket.status;
 
   UPDATE public.maintenance_tickets
@@ -2328,6 +2362,10 @@ BEGIN
 
   IF v_ticket.status != 'Resolved' THEN
     RAISE EXCEPTION 'Only resolved complaints can be reopened';
+  END IF;
+
+  IF trim(COALESCE(p_reopen_reason, '')) = '' THEN
+    RAISE EXCEPTION 'A reason is required to reopen a resolved complaint';
   END IF;
 
   UPDATE public.maintenance_tickets
@@ -2462,3 +2500,53 @@ BEGIN
   RETURN jsonb_build_object('success', true, 'message_id', v_msg_id);
 END;
 $$;
+
+
+-- ====================================================================
+-- RentShield Phase 7: Private Rental Documents, In-App Notifications
+-- and Automated Payment Reminders
+-- (Canonical standalone migration: supabase/migrations/20261228_phase7_documents_notifications_reminders.sql)
+-- ====================================================================
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata';
+
+ALTER TABLE public.rental_documents
+  ADD COLUMN IF NOT EXISTS property_id UUID REFERENCES public.properties(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS uploaded_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS original_filename TEXT,
+  ADD COLUMN IF NOT EXISTS mime_type TEXT,
+  ADD COLUMN IF NOT EXISTS file_size_bytes BIGINT,
+  ADD COLUMN IF NOT EXISTS notes TEXT,
+  ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS archived_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL;
+
+ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_notification_type_check;
+ALTER TABLE public.notifications ADD CONSTRAINT notifications_notification_type_check
+  CHECK (notification_type IN (
+    'rent_due', 'rent_overdue', 'utility_due', 'utility_overdue',
+    'payment_received', 'maintenance_update', 'document_uploaded',
+    'tenancy_update', 'general'
+  ));
+
+ALTER TABLE public.notifications
+  ADD COLUMN IF NOT EXISTS tenancy_id UUID REFERENCES public.tenancies(id) ON DELETE CASCADE,
+  ADD COLUMN IF NOT EXISTS link_tab TEXT,
+  ADD COLUMN IF NOT EXISTS entity_type TEXT,
+  ADD COLUMN IF NOT EXISTS entity_id TEXT,
+  ADD COLUMN IF NOT EXISTS read_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS dedupe_key TEXT;
+
+DROP POLICY IF EXISTS "System/Users insert notifications" ON public.notifications;
+CREATE POLICY "Authorized parties insert notifications"
+  ON public.notifications FOR INSERT
+  WITH CHECK (
+    auth.uid() IS NOT NULL AND (
+      user_id = auth.uid()
+      OR EXISTS (
+        SELECT 1 FROM public.tenancies t
+        WHERE (t.tenant_id = auth.uid() AND t.landlord_id = public.notifications.user_id)
+           OR (t.landlord_id = auth.uid() AND t.tenant_id = public.notifications.user_id)
+      )
+    )
+  );

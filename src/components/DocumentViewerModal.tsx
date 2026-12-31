@@ -1,15 +1,19 @@
-import React from 'react';
-import { 
-  X, 
-  Receipt, 
-  Download, 
-  Printer, 
-  CheckCircle2, 
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  Receipt,
+  Download,
+  Printer,
+  CheckCircle2,
   FileText,
-  AlertCircle
+  AlertCircle,
+  Loader2,
+  ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
 import type { RentRecord, RentalDocument } from '../types';
 import { formatINR } from '../services/tenantService';
+import { getDocumentSignedUrl, DOCUMENT_SIGNED_URL_TTL_SECONDS } from '../services/documentNotificationService';
 
 interface DocumentViewerModalProps {
   isOpen: boolean;
@@ -22,21 +26,83 @@ export const DocumentViewerModal: React.FC<DocumentViewerModalProps> = ({
   isOpen,
   onClose,
   documentData,
-  receiptData
+  receiptData,
 }) => {
+  const [signedUrl, setSignedUrl] = useState<string | null>(null);
+  const [signedError, setSignedError] = useState<string | null>(null);
+  const [isLoadingUrl, setIsLoadingUrl] = useState(false);
+
+  const isReceipt = Boolean(receiptData);
+  const storagePath = !isReceipt ? documentData?.storagePath : undefined;
+
+  useEffect(() => {
+    if (!isOpen || isReceipt || !storagePath) {
+      const t = window.setTimeout(() => {
+        setSignedUrl(null);
+        setSignedError(null);
+        setIsLoadingUrl(false);
+      }, 0);
+      return () => window.clearTimeout(t);
+    }
+
+    let active = true;
+    const t = window.setTimeout(() => {
+      if (!active) return;
+      setIsLoadingUrl(true);
+      setSignedError(null);
+      setSignedUrl(null);
+
+      getDocumentSignedUrl(storagePath, DOCUMENT_SIGNED_URL_TTL_SECONDS).then((res) => {
+        if (!active) return;
+        if (res.data) {
+          setSignedUrl(res.data);
+        } else {
+          setSignedError(res.error || 'Could not generate authorized access link.');
+        }
+        setIsLoadingUrl(false);
+      });
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
+  }, [isOpen, isReceipt, storagePath]);
+
   if (!isOpen) return null;
 
-  const isReceipt = !!receiptData;
+  const isImage = Boolean(
+    documentData?.mimeType?.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif)$/i.test(documentData?.originalFilename || storagePath || '')
+  );
+  const isPdf = Boolean(
+    documentData?.mimeType === 'application/pdf' ||
+      /\.pdf$/i.test(documentData?.originalFilename || storagePath || '')
+  );
 
   const handlePrint = () => {
     window.print();
   };
 
   const handleDownload = () => {
-    const filename = isReceipt 
+    if (!isReceipt && storagePath) {
+      if (signedUrl) {
+        const link = document.createElement('a');
+        link.href = signedUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.download = documentData?.originalFilename || documentData?.name || 'document';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+      return;
+    }
+
+    const filename = isReceipt
       ? `RentReceipt_${receiptData?.receiptId || 'Record'}.txt`
       : `${documentData?.name || 'Document'}.txt`;
-    
+
     const content = isReceipt
       ? `=======================================================
 RENTSHIELD OFFICIAL APPLICATION PAYMENT RECEIPT
@@ -89,39 +155,39 @@ File Size: ${documentData?.fileSize}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/70 backdrop-blur-sm animate-fadeIn">
-      <div 
+      <div
         className="relative w-full max-w-2xl bg-white dark:bg-navy-900 rounded-3xl shadow-elevated border border-slate-200 dark:border-navy-800 overflow-hidden max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        
         {/* Modal Top Bar */}
         <div className="bg-navy-900 text-white px-5 py-4 flex items-center justify-between border-b border-navy-800 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-teal-500/20 text-teal-400 flex items-center justify-center">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-teal-500/20 text-teal-400 flex items-center justify-center shrink-0">
               {isReceipt ? <Receipt className="w-4 h-4" /> : <FileText className="w-4 h-4" />}
             </div>
-            <div>
-              <span className="text-sm font-bold text-white block">
-                {isReceipt ? 'RentShield Official Payment Receipt' : 'Document Vault Inspector'}
+            <div className="min-w-0">
+              <span className="text-sm font-bold text-white block truncate">
+                {isReceipt ? 'RentShield Official Payment Receipt' : 'Private Document Vault Inspector'}
               </span>
-              <span className="text-[11px] text-slate-400">
+              <span className="text-[11px] text-slate-400 truncate block">
                 {isReceipt ? `Receipt #${receiptData?.receiptId}` : documentData?.name}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={handlePrint}
               className="px-3 py-1.5 rounded-xl bg-navy-800 hover:bg-navy-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors"
-              title="Print receipt"
+              title="Print"
             >
               <Printer className="w-3.5 h-3.5 text-slate-300" />
               <span className="hidden sm:inline">Print</span>
             </button>
             <button
               onClick={handleDownload}
-              className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-xs font-bold text-white flex items-center gap-1.5 transition-colors shadow-sm"
+              disabled={!isReceipt && Boolean(storagePath) && !signedUrl}
+              className="px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-xs font-bold text-white flex items-center gap-1.5 transition-colors shadow-sm disabled:opacity-50"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Download</span>
@@ -136,42 +202,39 @@ File Size: ${documentData?.fileSize}`;
           </div>
         </div>
 
-        {/* Document Printable Body */}
+        {/* Document Body */}
         <div className="p-4 sm:p-8 overflow-y-auto bg-slate-50/50 dark:bg-navy-950 flex-1">
-          
           <div className="max-w-xl mx-auto bg-white dark:bg-navy-900 border border-slate-200 dark:border-navy-800 rounded-2xl p-6 sm:p-8 shadow-sm">
-            
-            {/* Receipt / Slip Header */}
-            <div className="flex justify-between items-start pb-5 border-b border-slate-200 dark:border-navy-800 mb-6">
+            {/* Header */}
+            <div className="flex justify-between items-start pb-5 border-b border-slate-200 dark:border-navy-800 mb-6 gap-3">
               <div>
-                <div className="flex items-center gap-2 mb-1">
+                <div className="flex items-center gap-2 mb-1 flex-wrap">
                   <span className="text-xl font-black tracking-tight text-navy-950 dark:text-white">
                     Rent<span className="text-teal-600 dark:text-teal-400">Shield</span>
                   </span>
                   <span className="text-[10px] uppercase font-bold px-2 py-0.5 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border border-teal-200 dark:border-teal-800 rounded-md">
-                    Application Record
+                    {isReceipt ? 'Application Record' : 'Private Vault'}
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Electronic Tenancy Payment Slip &bull; Verified Entry
+                  {isReceipt
+                    ? 'Electronic Tenancy Payment Slip • Verified Entry'
+                    : 'Private Supabase Storage • Short-Lived Signed URL'}
                 </p>
               </div>
 
-              <div className="text-right">
+              <div className="text-right shrink-0">
                 <span className="text-xs font-mono font-bold text-slate-800 dark:text-slate-200 block">
-                  {isReceipt ? receiptData?.receiptId : documentData?.id}
+                  {isReceipt ? receiptData?.receiptId : documentData?.id.slice(0, 12)}
                 </span>
                 <span className="text-[11px] text-slate-400">
-                  {isReceipt ? (receiptData?.paymentDate || 'On Record') : documentData?.uploadDate}
+                  {isReceipt ? receiptData?.paymentDate || 'On Record' : documentData?.uploadDate}
                 </span>
               </div>
             </div>
 
-            {/* If Receipt View */}
             {isReceipt ? (
               <div className="space-y-6">
-                
-                {/* Property & Tenant Meta */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 dark:bg-navy-850 p-4 rounded-xl border border-slate-100 dark:border-navy-800">
                   <div>
                     <span className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider block mb-0.5">
@@ -192,7 +255,8 @@ File Size: ${documentData?.fileSize}`;
                       {receiptData?.landlordName || 'Landlord'}
                     </span>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                      {receiptData?.propertyName} {receiptData?.unitNumber ? `(${receiptData.unitNumber})` : ''}
+                      {receiptData?.propertyName}{' '}
+                      {receiptData?.unitNumber ? `(${receiptData.unitNumber})` : ''}
                     </span>
                     {receiptData?.address && (
                       <span className="text-[10px] text-slate-400 block truncate">
@@ -202,10 +266,9 @@ File Size: ${documentData?.fileSize}`;
                   </div>
                 </div>
 
-                {/* Line Items */}
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
-                    Payment Breakdown &bull; {receiptData?.month}
+                    Payment Breakdown • {receiptData?.month}
                   </h4>
                   <table className="w-full text-xs">
                     <thead>
@@ -245,7 +308,6 @@ File Size: ${documentData?.fileSize}`;
                   </table>
                 </div>
 
-                {/* Transaction Metadata Box */}
                 <div className="bg-slate-50 dark:bg-navy-850 border border-slate-200 dark:border-navy-800 rounded-xl p-4 space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500 dark:text-slate-400">Payment Method</span>
@@ -274,57 +336,115 @@ File Size: ${documentData?.fileSize}`;
                   </div>
                 </div>
 
-                {/* Legal Notice */}
                 <div className="bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/50 rounded-xl p-3 text-[11px] text-amber-900 dark:text-amber-200/90 leading-relaxed flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                   <p>
                     <strong className="font-semibold">Notice:</strong> This receipt is an application record of a rental transaction recorded on the RentShield platform. It does not constitute independent proof of bank settlement, bank clearance, or escrow certification.
                   </p>
                 </div>
-
               </div>
             ) : (
-              /* Document Vault Item Preview */
-              <div className="space-y-6 text-xs">
+              <div className="space-y-5 text-xs">
                 <div>
-                  <h4 className="text-sm font-bold text-slate-900 dark:text-white mb-1">
-                    {documentData?.name}
-                  </h4>
-                  <p className="text-slate-500 dark:text-slate-400">
-                    Category: {documentData?.category} &bull; Size: {documentData?.fileSize} &bull; Uploaded: {documentData?.uploadDate}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {documentData?.name}
+                    </h4>
+                    {documentData?.isArchived && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                        Archived Record
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-slate-500 dark:text-slate-400 mt-1">
+                    Category: {documentData?.category} • Size: {documentData?.fileSize} • Uploaded:{' '}
+                    {documentData?.uploadDate}
                   </p>
+                  {documentData?.notes && (
+                    <p className="text-slate-600 dark:text-slate-300 mt-2 p-2.5 rounded-lg bg-slate-50 dark:bg-navy-850 border border-slate-100 dark:border-navy-800">
+                      {documentData.notes}
+                    </p>
+                  )}
                 </div>
 
                 <div className="p-4 bg-slate-50 dark:bg-navy-850 rounded-xl border border-slate-200 dark:border-navy-800 space-y-2">
-                  <div className="flex justify-between">
-                    <span className="text-slate-500 dark:text-slate-400">Signatories:</span>
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500 dark:text-slate-400">Authorized Parties:</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 text-right">
                       {documentData?.parties?.join(' & ') || 'Authorized Parties'}
                     </span>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between gap-2">
                     <span className="text-slate-500 dark:text-slate-400">Storage Protection:</span>
                     <span className="text-emerald-700 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> PostgreSQL RLS Protected
+                      <ShieldCheck className="w-3.5 h-3.5" /> Private Bucket &amp; Signed URL (10m)
                     </span>
                   </div>
                 </div>
+
+                {/* Live Private Signed URL Preview */}
+                {storagePath && (
+                  <div className="rounded-xl border border-slate-200 dark:border-navy-800 overflow-hidden bg-slate-100 dark:bg-navy-950">
+                    {isLoadingUrl ? (
+                      <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400">
+                        <Loader2 className="w-6 h-6 animate-spin text-teal-500" />
+                        <span>Authorizing private access link...</span>
+                      </div>
+                    ) : signedError ? (
+                      <div className="p-4 text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold">Private preview unavailable</p>
+                          <p className="text-[11px] mt-0.5">{signedError}</p>
+                        </div>
+                      </div>
+                    ) : signedUrl ? (
+                      <div>
+                        {isImage && (
+                          <img
+                            src={signedUrl}
+                            alt={documentData?.name || 'Rental document'}
+                            className="max-h-80 w-full object-contain bg-slate-900/5 dark:bg-navy-950"
+                          />
+                        )}
+                        {isPdf && (
+                          <iframe
+                            src={signedUrl}
+                            title={documentData?.name || 'PDF Preview'}
+                            className="w-full h-80 border-0 bg-white"
+                          />
+                        )}
+                        <div className="p-2.5 bg-white dark:bg-navy-900 border-t border-slate-200 dark:border-navy-800 flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Temporary link expires in 10 minutes
+                          </span>
+                          <a
+                            href={signedUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-teal-600 dark:text-teal-400 hover:underline"
+                          >
+                            <span>Open in new tab</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Footer */}
             <div className="mt-8 pt-4 border-t border-slate-100 dark:border-navy-800 text-[10px] text-slate-400 text-center">
-              RentShield Platform Record &bull; Stored with PostgreSQL Row Level Security
+              RentShield Platform Record • Stored with PostgreSQL Row Level Security
             </div>
-
           </div>
-
         </div>
 
         {/* Modal Actions */}
         <div className="bg-white dark:bg-navy-900 p-4 border-t border-slate-200 dark:border-navy-800 flex items-center justify-between shrink-0">
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Format: Printable Slip
+            {isReceipt ? 'Format: Printable Slip' : 'Access: Authorized Signed URL Only'}
           </span>
           <button
             onClick={onClose}
@@ -333,7 +453,6 @@ File Size: ${documentData?.fileSize}`;
             Close Viewer
           </button>
         </div>
-
       </div>
     </div>
   );

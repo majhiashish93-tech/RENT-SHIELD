@@ -51,20 +51,17 @@ export async function uploadComplaintAttachment(
       });
 
     if (error) {
-      // If complaint-attachments bucket doesn't exist yet, try rental_documents bucket as fallback
+      // If complaint-attachments bucket doesn't exist yet, try private rental_documents bucket as fallback
       const fallback = await supabase.storage
         .from('rental_documents')
         .upload(`complaints/${storagePath}`, file, { upsert: false });
 
       if (fallback.error) {
-        // If storage is not yet set up, return local data url representation so user can still see attachment
-        console.warn('Storage upload fallback:', fallback.error.message);
-        return new Promise((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve({ path: reader.result as string, name: file.name, error: null });
-          reader.onerror = () => resolve({ path: null, name: file.name, error: fallback.error.message });
-          reader.readAsDataURL(file);
-        });
+        return {
+          path: null,
+          name: file.name,
+          error: `Private storage bucket is not ready (${error.message}). Please run the Phase 6 Supabase migration to enable secure attachments.`,
+        };
       }
       return { path: `complaints/${storagePath}`, name: file.name, error: null };
     }
@@ -85,7 +82,7 @@ export async function getAttachmentSignedUrl(storagePath: string): Promise<strin
     return storagePath;
   }
 
-  if (!isSupabaseConfigured) return storagePath;
+  if (!isSupabaseConfigured) return '';
 
   try {
     const bucket = storagePath.startsWith('complaints/') ? 'rental_documents' : 'complaint-attachments';
@@ -94,13 +91,13 @@ export async function getAttachmentSignedUrl(storagePath: string): Promise<strin
       .createSignedUrl(storagePath, 3600); // 1 hour validity
 
     if (error || !data?.signedUrl) {
-      // Try public url
-      const pub = supabase.storage.from(bucket).getPublicUrl(storagePath);
-      return pub.data?.publicUrl || storagePath;
+      console.warn('Unable to create authorized signed URL for attachment:', error?.message);
+      return '';
     }
     return data.signedUrl;
-  } catch {
-    return storagePath;
+  } catch (err) {
+    console.warn('Exception creating signed URL for attachment:', err);
+    return '';
   }
 }
 
@@ -276,26 +273,72 @@ export async function createMaintenanceComplaint(params: {
     const ticketNum = generateComplaintNumber();
     const nowIso = new Date().toISOString();
 
-    const { data: newTicket, error: insertErr } = await supabase
+    const insertPayload: Record<string, unknown> = {
+      tenancy_id: params.tenancyId,
+      ticket_number: ticketNum,
+      title: params.title.trim(),
+      description: params.description.trim(),
+      category: params.category,
+      priority: params.priority,
+      status: 'Submitted',
+      reported_date: nowIso,
+      estimated_resolution: 'Under review by property management',
+      photos_count: attachmentPath ? 1 : 0,
+      attachment_path: attachmentPath,
+      attachment_name: attachmentName,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    let { data: newTicket, error: insertErr } = await supabase
       .from('maintenance_tickets')
-      .insert({
-        tenancy_id: params.tenancyId,
-        ticket_number: ticketNum,
-        title: params.title.trim(),
-        description: params.description.trim(),
-        category: params.category,
-        priority: params.priority,
-        status: 'Submitted',
-        reported_date: nowIso,
-        estimated_resolution: 'Under review by property management',
-        photos_count: attachmentPath ? 1 : 0,
-        attachment_path: attachmentPath,
-        attachment_name: attachmentName,
-        created_at: nowIso,
-        updated_at: nowIso,
-      })
+      .insert(insertPayload)
       .select()
       .single();
+
+    // Compatibility with pre-Phase-6 schema when migration has not yet been run
+    if (insertErr && (insertErr.code === 'PGRST204' || insertErr.message?.includes('attachment_path'))) {
+      if (attachmentPath) {
+        return {
+          data: null,
+          error: 'Database schema is missing Phase 6 attachment columns. Please run supabase/migrations/20261029_phase6_maintenance_and_complaints.sql in Supabase SQL Editor.',
+        };
+      }
+      const legacyCategoryMap: Record<string, string> = {
+        'Structural Damage': 'Structural',
+        'Water': 'Plumbing',
+        'Cleaning': 'General',
+        'Security': 'General',
+        'Other': 'General',
+      };
+      const legacyRes = await supabase
+        .from('maintenance_tickets')
+        .insert({
+          tenancy_id: params.tenancyId,
+          ticket_number: ticketNum,
+          title: params.title.trim(),
+          description: params.description.trim(),
+          category: legacyCategoryMap[params.category] || params.category,
+          priority: params.priority,
+          status: 'Reported',
+          reported_date: nowIso,
+          estimated_resolution: 'Under review by property management',
+          photos_count: 0,
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .select()
+        .single();
+      newTicket = legacyRes.data;
+      insertErr = legacyRes.error;
+    }
+
+    if (insertErr && insertErr.code === '23514') {
+      return {
+        data: null,
+        error: 'Database check constraint rejected this category/status. Please run supabase/migrations/20261029_phase6_maintenance_and_complaints.sql in Supabase SQL Editor.',
+      };
+    }
 
     if (insertErr || !newTicket) {
       return { data: null, error: insertErr?.message || 'Failed to submit complaint' };
@@ -394,10 +437,25 @@ export async function updateComplaintStatus(params: {
       updatePayload.resolved_at = nowIso;
     }
 
-    const { error: updateErr } = await supabase
+    let { error: updateErr } = await supabase
       .from('maintenance_tickets')
       .update(updatePayload)
       .eq('id', params.ticketId);
+
+    // Retry without Phase 6 columns on legacy unmigrated schema
+    if (updateErr && updateErr.code === 'PGRST204') {
+      const legacyPayload: Record<string, unknown> = {
+        status: params.newStatus,
+        updated_at: nowIso,
+      };
+      if (params.priority) legacyPayload.priority = params.priority;
+      if (params.resolutionNotes) legacyPayload.estimated_resolution = params.resolutionNotes.trim();
+      const legacyRes = await supabase
+        .from('maintenance_tickets')
+        .update(legacyPayload)
+        .eq('id', params.ticketId);
+      updateErr = legacyRes.error;
+    }
 
     if (updateErr) {
       return { success: false, error: updateErr.message };
@@ -535,10 +593,11 @@ export async function addTicketMessage(params: {
 
     if (params.attachmentFile && params.tenancyId) {
       const uploadRes = await uploadComplaintAttachment(params.tenancyId, params.attachmentFile);
-      if (!uploadRes.error) {
-        attachmentPath = uploadRes.path;
-        attachmentName = uploadRes.name;
+      if (uploadRes.error) {
+        return { data: null, error: `Attachment upload failed: ${uploadRes.error}` };
       }
+      attachmentPath = uploadRes.path;
+      attachmentName = uploadRes.name;
     }
 
     // Try RPC first

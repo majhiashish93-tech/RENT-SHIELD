@@ -348,8 +348,8 @@ export const Hero: React.FC<HeroProps> = ({
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {activePerspective === 'tenant'
-                      ? 'Under-sink kitchen drain slow drainage &bull; Plumber scheduled for Oct 15, 10:00 AM'
-                      : 'Ramesh Plumbing Services dispatched &bull; Quote ₹850 approved &bull; Visiting Oct 15'}
+                      ? 'Under-sink kitchen drain slow drainage • Plumber scheduled for Oct 15, 10:00 AM'
+                      : 'Ramesh Plumbing Services dispatched • Quote ₹850 approved • Visiting Oct 15'}
                   </p>
                 </div>
               </div>

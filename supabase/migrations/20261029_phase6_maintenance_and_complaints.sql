@@ -87,13 +87,20 @@ CREATE POLICY "Tenants insert maintenance tickets"
   );
 
 DROP POLICY IF EXISTS "Tenancy parties update maintenance tickets" ON public.maintenance_tickets;
-CREATE POLICY "Tenancy parties update maintenance tickets"
+CREATE POLICY "Landlords update maintenance tickets"
   ON public.maintenance_tickets FOR UPDATE
   USING (
     EXISTS (
       SELECT 1 FROM public.tenancies t 
       WHERE t.id = public.maintenance_tickets.tenancy_id 
-      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+      AND t.landlord_id = auth.uid()
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.tenancies t 
+      WHERE t.id = public.maintenance_tickets.tenancy_id 
+      AND t.landlord_id = auth.uid()
     )
   );
 
@@ -163,24 +170,46 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
--- Storage RLS policies for complaint-attachments
+-- Storage RLS policies for complaint-attachments (scoped strictly to tenancy folder)
 DROP POLICY IF EXISTS "Tenancy parties view complaint attachments" ON storage.objects;
 CREATE POLICY "Tenancy parties view complaint attachments"
   ON storage.objects FOR SELECT
   TO authenticated
-  USING (bucket_id = 'complaint-attachments');
+  USING (
+    bucket_id = 'complaint-attachments' AND
+    EXISTS (
+      SELECT 1 FROM public.tenancies t
+      WHERE t.id::text = (storage.foldername(name))[1]
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
 
 DROP POLICY IF EXISTS "Authenticated users upload complaint attachments" ON storage.objects;
 CREATE POLICY "Authenticated users upload complaint attachments"
   ON storage.objects FOR INSERT
   TO authenticated
-  WITH CHECK (bucket_id = 'complaint-attachments');
+  WITH CHECK (
+    bucket_id = 'complaint-attachments' AND
+    EXISTS (
+      SELECT 1 FROM public.tenancies t
+      WHERE t.id::text = (storage.foldername(name))[1]
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
 
 DROP POLICY IF EXISTS "Users update own complaint attachments" ON storage.objects;
 CREATE POLICY "Users update own complaint attachments"
   ON storage.objects FOR UPDATE
   TO authenticated
-  USING (bucket_id = 'complaint-attachments' AND owner = auth.uid());
+  USING (
+    bucket_id = 'complaint-attachments' AND
+    owner = auth.uid() AND
+    EXISTS (
+      SELECT 1 FROM public.tenancies t
+      WHERE t.id::text = (storage.foldername(name))[1]
+      AND (t.tenant_id = auth.uid() OR t.landlord_id = auth.uid())
+    )
+  );
 
 -- ====================================================================
 -- SECURE DATABASE FUNCTIONS (RPCs)
@@ -216,11 +245,29 @@ BEGIN
   -- Validate active tenancy membership
   SELECT * INTO v_tenancy
   FROM public.tenancies
-  WHERE id = p_tenancy_id AND (tenant_id = v_caller OR landlord_id = v_caller)
+  WHERE id = p_tenancy_id
+    AND status = 'active'
+    AND (tenant_id = v_caller OR landlord_id = v_caller)
   LIMIT 1;
 
   IF v_tenancy IS NULL THEN
     RAISE EXCEPTION 'Unauthorized: You are not an active party to this tenancy';
+  END IF;
+
+  -- Validate required fields
+  IF trim(COALESCE(p_title, '')) = '' THEN
+    RAISE EXCEPTION 'Complaint title is required';
+  END IF;
+  IF trim(COALESCE(p_description, '')) = '' THEN
+    RAISE EXCEPTION 'Complaint description is required';
+  END IF;
+
+  -- Prevent forged attachment paths pointing outside caller's tenancy folder
+  IF p_attachment_path IS NOT NULL AND p_attachment_path != '' THEN
+    IF split_part(p_attachment_path, '/', 1) != p_tenancy_id::text
+       AND split_part(p_attachment_path, '/', 2) != p_tenancy_id::text THEN
+      RAISE EXCEPTION 'Unauthorized: Attachment path does not belong to this tenancy';
+    END IF;
   END IF;
 
   -- Generate unique complaint reference: CMP-YYYYMM-XXXX
@@ -360,6 +407,19 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized: You are not authorized to update this complaint';
   END IF;
 
+  -- Enforce strict role permissions: only landlords can advance status or change priority
+  IF v_caller != v_tenancy.landlord_id THEN
+    RAISE EXCEPTION 'Unauthorized: Only the property landlord can change complaint status or priority';
+  END IF;
+
+  -- Enforce valid status values and required resolution notes
+  IF p_new_status NOT IN ('Submitted', 'Reported', 'In Progress', 'Resolved', 'Reopened') THEN
+    RAISE EXCEPTION 'Invalid complaint status: %', p_new_status;
+  END IF;
+  IF p_new_status = 'Resolved' AND trim(COALESCE(p_resolution_notes, '')) = '' THEN
+    RAISE EXCEPTION 'Resolution notes are required when marking a complaint as Resolved';
+  END IF;
+
   v_prev_status := v_ticket.status;
 
   -- Update ticket record
@@ -476,6 +536,10 @@ BEGIN
 
   IF v_ticket.status != 'Resolved' THEN
     RAISE EXCEPTION 'Only resolved complaints can be reopened';
+  END IF;
+
+  IF trim(COALESCE(p_reopen_reason, '')) = '' THEN
+    RAISE EXCEPTION 'A reason is required to reopen a resolved complaint';
   END IF;
 
   UPDATE public.maintenance_tickets

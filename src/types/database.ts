@@ -190,12 +190,21 @@ export type DbDocumentType =
 export interface DbRentalDocument {
   id: string;
   tenancy_id: string;
+  property_id?: string | null;
+  uploaded_by?: string | null;
   name: string;
+  original_filename?: string | null;
   document_type: DbDocumentType;
   storage_path: string;
+  mime_type?: string | null;
   file_size?: string;
+  file_size_bytes?: number | null;
+  notes?: string | null;
   metadata?: Record<string, unknown>;
   is_verified: boolean;
+  is_archived?: boolean;
+  archived_at?: string | null;
+  archived_by?: string | null;
   upload_date: string;
 }
 
@@ -266,19 +275,37 @@ export interface DbMaintenanceTicket {
 
 export type NotificationType = 
   | 'rent_due' 
+  | 'rent_overdue'
+  | 'utility_due'
+  | 'utility_overdue'
   | 'payment_received' 
   | 'maintenance_update' 
   | 'document_uploaded' 
+  | 'tenancy_update'
   | 'general';
 
 export interface NotificationItem {
   id: string;
   user_id: string;
+  tenancy_id?: string | null;
   title: string;
   message: string;
   notification_type: NotificationType;
+  link_tab?: string | null;
+  entity_type?: string | null;
+  entity_id?: string | null;
   read_status: boolean;
+  read_at?: string | null;
+  dedupe_key?: string | null;
   created_at: string;
+}
+
+export interface ReminderRunSummary {
+  success: boolean;
+  created: number;
+  skipped_paid: number;
+  skipped_duplicate: number;
+  failed: number;
 }
 
 export interface ActivityLog {

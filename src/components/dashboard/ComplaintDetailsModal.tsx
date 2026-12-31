@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
   Clock,
@@ -72,38 +72,58 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
   const [signedAttachmentUrl, setSignedAttachmentUrl] = useState<string | null>(null);
 
   // Load ticket details
-  const loadTicket = async () => {
-    if (!ticketId) return;
+  const loadTicket = useCallback(async (id: string) => {
     setIsLoading(true);
     setError(null);
-    const res = await fetchComplaintDetails(ticketId);
+    const res = await fetchComplaintDetails(id);
     if (res.data) {
       setTicket(res.data);
       setTargetPriority(res.data.priority);
-      if (res.data.attachment_path) {
-        getAttachmentSignedUrl(res.data.attachment_path).then(url => setSignedAttachmentUrl(url));
+      if (res.data.attachment_url) {
+        setSignedAttachmentUrl(res.data.attachment_url);
+      } else if (res.data.attachment_path) {
+        const url = await getAttachmentSignedUrl(res.data.attachment_path);
+        setSignedAttachmentUrl(url || null);
+      } else {
+        setSignedAttachmentUrl(null);
       }
     } else {
       setError(res.error || 'Failed to load complaint details');
+      setSignedAttachmentUrl(null);
     }
     setIsLoading(false);
-  };
+  }, []);
 
   useEffect(() => {
-    if (isOpen && ticketId) {
-      loadTicket();
-      const unsubscribe = subscribeToTicketUpdates(ticketId, () => {
-        loadTicket();
-      });
-      return () => unsubscribe();
-    } else {
+    if (!isOpen || !ticketId) return;
+
+    let active = true;
+    // Reset stale ticket-scoped state asynchronously to avoid cascading sync renders & cross-ticket leaks
+    const timer = window.setTimeout(() => {
+      if (!active) return;
       setTicket(null);
+      setSignedAttachmentUrl(null);
       setError(null);
+      setActiveTab('details');
       setShowReopenBox(false);
+      setReopenReason('');
       setStatusAction(null);
       setResolutionNotes('');
-    }
-  }, [isOpen, ticketId]);
+      setReplyText('');
+      setReplyFile(null);
+      void loadTicket(ticketId);
+    }, 0);
+
+    const unsubscribe = subscribeToTicketUpdates(ticketId, () => {
+      if (active) void loadTicket(ticketId);
+    });
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [isOpen, ticketId, loadTicket]);
 
   useEffect(() => {
     if (activeTab === 'messages') {
@@ -138,7 +158,7 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
     if (res.success) {
       setStatusAction(null);
       setResolutionNotes('');
-      await loadTicket();
+      await loadTicket(ticket.id);
       onTicketUpdated();
     } else {
       setError(res.error || 'Failed to update status');
@@ -165,7 +185,7 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
     if (res.success) {
       setShowReopenBox(false);
       setReopenReason('');
-      await loadTicket();
+      await loadTicket(ticket.id);
       onTicketUpdated();
     } else {
       setError(res.error || 'Failed to reopen complaint');
@@ -199,7 +219,7 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
     if (res.data) {
       setReplyText('');
       setReplyFile(null);
-      await loadTicket();
+      await loadTicket(ticket.id);
       onTicketUpdated();
     } else {
       setError(res.error || 'Failed to send message');
@@ -218,7 +238,7 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
       case 'In Progress':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-800">
-            <Clock className="w-3.5 h-3.5 text-blue-500 animate-spin" />
+            <Clock className="w-3.5 h-3.5 text-blue-500" />
             <span>In Progress</span>
           </span>
         );
@@ -434,7 +454,7 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
                           </div>
                         </div>
 
-                        {signedAttachmentUrl && (
+                        {signedAttachmentUrl ? (
                           <div className="flex items-center gap-2">
                             {signedAttachmentUrl.startsWith('data:image') || signedAttachmentUrl.includes('.png') || signedAttachmentUrl.includes('.jpg') || signedAttachmentUrl.includes('.jpeg') || signedAttachmentUrl.includes('.webp') ? (
                               <a
@@ -458,6 +478,10 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
                               <ExternalLink className="w-3.5 h-3.5" />
                             </a>
                           </div>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                            Authorized link unavailable — check storage permissions
+                          </span>
                         )}
                       </div>
                     ) : (
@@ -523,7 +547,34 @@ export const ComplaintDetailsModal: React.FC<ComplaintDetailsModalProps> = ({
                           <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
                             Landlord Management Actions:
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5">
+                              <label htmlFor="ticket-priority-select" className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                Priority:
+                              </label>
+                              <select
+                                id="ticket-priority-select"
+                                value={targetPriority}
+                                onChange={(e) => setTargetPriority(e.target.value as TicketPriority)}
+                                className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 bg-slate-50 dark:bg-navy-950 text-slate-800 dark:text-slate-200 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500"
+                              >
+                                <option value="Low">Low</option>
+                                <option value="Medium">Medium</option>
+                                <option value="High">High</option>
+                                <option value="Urgent">Urgent</option>
+                              </select>
+                              {targetPriority !== ticket.priority && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateStatus(ticket.status)}
+                                  disabled={isUpdatingStatus}
+                                  className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 dark:bg-navy-700 dark:hover:bg-navy-600 text-white rounded-xl text-[11px] font-bold transition-all disabled:opacity-50"
+                                >
+                                  Save Priority
+                                </button>
+                              )}
+                            </div>
+
                             {ticket.status !== 'In Progress' && ticket.status !== 'Resolved' && (
                               <button
                                 onClick={() => handleUpdateStatus('In Progress')}

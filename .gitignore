@@ -15,6 +15,7 @@ dist-ssr
 # Environment Variables & Sensitive Credentials (STRICTLY EXCLUDED)
 .env
 .env.*
+!.env.example
 .env.local
 .env.production
 .env.development

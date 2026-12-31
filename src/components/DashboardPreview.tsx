@@ -141,7 +141,7 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-bold text-sm sm:text-base text-white">
-                    {viewRole === 'tenant' ? 'Oakwood Manor &bull; Unit 4B' : 'Oakwood Manor Portfolio (8 Units)'}
+                    {viewRole === 'tenant' ? 'Oakwood Manor • Unit 4B' : 'Oakwood Manor Portfolio (8 Units)'}
                   </h3>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/30">
                     {viewRole === 'tenant' ? 'Active Tenancy' : '100% Occupancy'}
@@ -149,8 +149,8 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                 </div>
                 <p className="text-xs text-slate-300">
                   {viewRole === 'tenant' 
-                    ? 'Tenant Profile: Elena Rostova &bull; Lease Exp: Jan 31, 2027 &bull; Security Deposit: ₹45,000 Safe' 
-                    : 'Owner Portal: Marcus Vance Property Mgmt &bull; Monthly Invoiced: ₹1,80,000 &bull; 8 Leases Active'}
+                    ? 'Tenant Profile: Elena Rostova • Lease Exp: Jan 31, 2027 • Security Deposit: ₹45,000 Safe' 
+                    : 'Owner Portal: Marcus Vance Property Mgmt • Monthly Invoiced: ₹1,80,000 • 8 Leases Active'}
                 </p>
               </div>
             </div>
@@ -223,65 +223,65 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
           </div>
 
           {/* Tab Navigation */}
-          <div className="flex border-b border-slate-200 dark:border-navy-800 bg-white dark:bg-navy-900 overflow-x-auto scrollbar-none px-2 sm:px-4">
+          <div className="flex border-b border-slate-200 dark:border-navy-800 bg-white dark:bg-navy-900 overflow-x-auto scrollbar-none px-2 sm:px-3">
             <button
               onClick={() => setActiveTab('ledger')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-all ${
                 activeTab === 'ledger'
                   ? 'border-teal-600 text-navy-900 dark:text-teal-300 bg-slate-50/50 dark:bg-navy-850/60'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
               }`}
             >
-              <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              <span>{viewRole === 'tenant' ? 'My Rent & Slips' : 'Building Rent Roll (8 Units)'}</span>
+              <Receipt className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>{viewRole === 'tenant' ? 'My Rent & Slips' : 'Rent Roll (8 Units)'}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('utility')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-all ${
                 activeTab === 'utility'
                   ? 'border-teal-600 text-navy-900 dark:text-teal-300 bg-slate-50/50 dark:bg-navy-850/60'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
               }`}
             >
-              <Zap className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              <span>{viewRole === 'tenant' ? 'My Utility Split' : 'Master Utility Billing'}</span>
+              <Zap className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>{viewRole === 'tenant' ? 'My Utility Split' : 'Utility Billing'}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('tickets')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-all ${
                 activeTab === 'tickets'
                   ? 'border-teal-600 text-navy-900 dark:text-teal-300 bg-slate-50/50 dark:bg-navy-850/60'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
               }`}
             >
-              <Wrench className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              <span>{viewRole === 'tenant' ? `My Complaints (${tickets.length})` : 'Vendor Dispatch Desk'}</span>
+              <Wrench className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>{viewRole === 'tenant' ? `My Complaints (${tickets.length})` : 'Vendor Dispatch'}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('documents')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-all ${
                 activeTab === 'documents'
                   ? 'border-teal-600 text-navy-900 dark:text-teal-300 bg-slate-50/50 dark:bg-navy-850/60'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
               }`}
             >
-              <FileText className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              <span>{viewRole === 'tenant' ? 'My Lease & KYC Vault' : 'Property Contracts Archive'}</span>
+              <FileText className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>{viewRole === 'tenant' ? 'My Lease & KYC Vault' : 'Contracts Archive'}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('deposit')}
-              className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3 py-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-all ${
                 activeTab === 'deposit'
                   ? 'border-teal-600 text-navy-900 dark:text-teal-300 bg-slate-50/50 dark:bg-navy-850/60'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-navy-900 dark:hover:text-white'
               }`}
             >
-              <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-              <span>{viewRole === 'tenant' ? 'My Deposit Shield' : 'Building Escrow Ledger'}</span>
+              <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>{viewRole === 'tenant' ? 'My Deposit Shield' : 'Escrow Ledger'}</span>
             </button>
           </div>
 
@@ -608,16 +608,16 @@ export const DashboardPreview: React.FC<DashboardPreviewProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="border border-slate-200 dark:border-navy-800 rounded-xl p-4 bg-white dark:bg-navy-850">
                       <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs font-bold text-navy-900">Master Electricity Bill</span>
-                        <span className="text-[10px] font-bold bg-teal-50 text-teal-700 px-1.5 py-0.5 rounded">Oct 2026</span>
+                        <span className="text-xs font-bold text-navy-900 dark:text-white">Master Electricity Bill</span>
+                        <span className="text-[10px] font-bold bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 px-1.5 py-0.5 rounded">Oct 2026</span>
                       </div>
-                      <div className="text-xl font-bold font-mono text-navy-900 mb-2">₹14,200.00 Total</div>
-                      <p className="text-xs text-slate-500 mb-3">
+                      <div className="text-xl font-bold font-mono text-navy-900 dark:text-white mb-2">₹14,200.00 Total</div>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
                         Split across 8 unit sub-meters. 7 of 8 tenants have settled their allocated share.
                       </p>
                       <button 
                         onClick={() => showPreviewToast('Recalculating sub-meter allocation ratios...')}
-                        className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 rounded-lg transition-colors"
+                        className="w-full text-center py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 hover:bg-teal-100 dark:hover:bg-teal-900/60 rounded-lg transition-colors"
                       >
                         Sub-Meter Reading Log
                       </button>

@@ -10,7 +10,6 @@ import {
   Plus, 
   Eye, 
   LogOut, 
-  ArrowLeft,
   Sun,
   Moon,
   Sparkles,
@@ -23,7 +22,10 @@ import {
   Check,
   Search,
   Paperclip,
-  ChevronRight
+  ChevronRight,
+  Archive,
+  RotateCcw,
+  Trash2
 } from 'lucide-react';
 import { useAuth } from '../../context/useAuth';
 import type { 
@@ -39,13 +41,20 @@ import type {
 import { 
   fetchTenantDashboardData, 
   recordRentPayment, 
-  uploadRentalDocument, 
   payUtilityBill, 
   registerTenantLease,
   formatINR, 
   formatDateIN 
 } from '../../services/tenantService';
+import {
+  uploadPrivateRentalDocument,
+  archiveRentalDocument,
+  deleteNonHistoricalDocument,
+  isHistoricalDocumentType,
+  mapDocTypeToCategory,
+} from '../../services/documentNotificationService';
 import { createMaintenanceComplaint } from '../../services/maintenanceService';
+import { NotificationCenter } from './NotificationCenter';
 import { RecordPaymentModal } from './RecordPaymentModal';
 import { SubmitTicketModal } from './SubmitTicketModal';
 import { ComplaintDetailsModal } from './ComplaintDetailsModal';
@@ -84,6 +93,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
   const [ticketFilter, setTicketFilter] = useState<'all' | 'Submitted' | 'In Progress' | 'Resolved' | 'Reopened'>('all');
   const [ticketCategoryFilter, setTicketCategoryFilter] = useState<string>('all');
   const [ticketSearchQuery, setTicketSearchQuery] = useState('');
+  const [docArchiveFilter, setDocArchiveFilter] = useState<'active' | 'archived'>('active');
 
   // Modals
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -222,21 +232,49 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
 
   const handleUploadDocument = async (params: {
     tenancyId: string;
+    propertyId?: string | null;
     name: string;
     documentType: DbDocumentType;
-    fileSize?: string;
+    file: File;
+    notes?: string;
   }) => {
     if (!user?.id) return { success: false, error: 'User not signed in' };
-    const res = await uploadRentalDocument({
-      ...params,
-      userId: user.id,
+    const res = await uploadPrivateRentalDocument({
+      tenancyId: params.tenancyId,
+      propertyId: params.propertyId || dashboardData?.property?.id || null,
+      uploadedBy: user.id,
+      recipientUserId: dashboardData?.landlord?.id || null,
+      name: params.name,
+      documentType: params.documentType,
+      file: params.file,
+      notes: params.notes,
     });
     if (res.error) {
       return { success: false, error: res.error };
     }
     await loadData();
-    showToast(`Document "${params.name}" secured in vault`);
+    showToast(`Document "${params.name}" securely uploaded to private vault`);
     return { success: true };
+  };
+
+  const handleToggleArchiveDoc = async (docId: string, currentlyArchived: boolean) => {
+    const res = await archiveRentalDocument(docId, !currentlyArchived);
+    if (!res.success) {
+      showToast(`Error updating document: ${res.error || 'Unknown error'}`);
+      return;
+    }
+    await loadData();
+    showToast(currentlyArchived ? 'Document restored to active vault.' : 'Document archived (record preserved).');
+  };
+
+  const handleDeleteDoc = async (doc: import('../../types').DbRentalDocument) => {
+    const res = await deleteNonHistoricalDocument(doc);
+    if (!res.success) {
+      showToast(res.error || 'Cannot delete this document.');
+      return;
+    }
+    await loadData();
+    showToast('Document removed from vault.');
   };
 
   const handlePayBill = (bill: UtilityBill) => {
@@ -263,6 +301,7 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
     });
     if (res.error) {
       showToast(`Error settling bill: ${res.error}`);
+      throw new Error(res.error);
     } else {
       await loadData();
       showToast(`Utility payment of ${formatINR(params.amountPaid)} recorded with receipt.`);
@@ -323,17 +362,6 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           
           <div className="flex items-center gap-4">
-            <button
-              onClick={onBackToHome}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-navy-900 dark:hover:text-white p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-navy-800 transition-colors"
-              title="Return to Landing Page"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Landing Page</span>
-            </button>
-
-            <div className="h-5 w-px bg-slate-200 dark:bg-navy-700 hidden sm:block" />
-
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-navy-900 dark:bg-teal-600 flex items-center justify-center text-teal-400 dark:text-white shadow-xs">
                 <ShieldCheck className="w-5 h-5" />
@@ -350,6 +378,21 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
+            {/* Notification Center */}
+            {user?.id && (
+              <NotificationCenter
+                userId={user.id}
+                role="tenant"
+                tenancyId={tenancy?.id || null}
+                onNavigateTab={(tab) => {
+                  if (['ledger', 'utility', 'tickets', 'documents', 'deposit', 'activity', 'profile'].includes(tab)) {
+                    setActiveTab(tab as typeof activeTab);
+                  }
+                }}
+                onToast={showToast}
+              />
+            )}
+
             {/* Refresh Data Button */}
             <button
               onClick={loadData}
@@ -387,7 +430,10 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
 
             {/* Sign Out Button */}
             <button
-              onClick={() => signOut()}
+              onClick={async () => {
+                await signOut();
+                onBackToHome();
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-xl border border-rose-200 dark:border-rose-900/50 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -1112,75 +1158,135 @@ export const TenantDashboard: React.FC<TenantDashboardProps> = ({
             )}
 
             {/* TAB 4: RENTAL DOCUMENTS */}
-            {activeTab === 'documents' && (
-              <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
-                <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-2">
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">Vault Documents & Contracts</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Registered rental agreement, digital receipts, and verified IDs
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setDocumentModalOpen(true)}
-                    className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Upload Document</span>
-                  </button>
-                </div>
+            {activeTab === 'documents' && (() => {
+              const visibleDocs = documents.filter(d => docArchiveFilter === 'archived' ? Boolean(d.is_archived) : !d.is_archived);
+              const archivedCount = documents.filter(d => Boolean(d.is_archived)).length;
 
-                {documents.length === 0 ? (
-                  <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs">
-                    No documents uploaded yet.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-slate-100 dark:divide-navy-800">
-                    {documents.map((doc) => (
-                      <div key={doc.id} className="p-4 sm:p-5 flex items-center justify-between flex-wrap gap-4 hover:bg-slate-50/50 dark:hover:bg-navy-850/40 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
-                            <FileText className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white">
-                                {doc.name}
-                              </h4>
-                              {doc.is_verified && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded">
-                                  <Check className="w-2.5 h-2.5" />
-                                  <span>Verified</span>
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              Type: <span className="capitalize">{doc.document_type.replace(/_/g, ' ')}</span> &bull; {doc.file_size || '1.8 MB'} &bull; Uploaded {formatDateIN(doc.upload_date)}
-                            </p>
-                          </div>
-                        </div>
-
+              return (
+                <div className="bg-white dark:bg-navy-900 rounded-2xl shadow-card border border-slate-200 dark:border-navy-800 overflow-hidden">
+                  <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-navy-800 flex items-center justify-between flex-wrap gap-3">
+                    <div>
+                      <h3 className="font-bold text-sm text-slate-900 dark:text-white">Private Vault Documents &amp; Contracts</h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        Stored in private Supabase Storage • Accessed only via short-lived signed URLs
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex bg-slate-100 dark:bg-navy-800 p-0.5 rounded-xl text-xs font-semibold">
                         <button
-                          onClick={() => onViewDocument({
-                            id: doc.id,
-                            name: doc.name,
-                            category: doc.document_type === 'lease_agreement' ? 'Lease Agreement' : 'Deposit Receipt',
-                            fileSize: doc.file_size || '2.0 MB',
-                            uploadDate: formatDateIN(doc.upload_date),
-                            parties: [displayName, landlord?.full_name || 'Landlord'],
-                            isVerified: doc.is_verified,
-                          })}
-                          className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-1.5 transition-colors"
+                          type="button"
+                          onClick={() => setDocArchiveFilter('active')}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${docArchiveFilter === 'active' ? 'bg-white dark:bg-navy-900 text-teal-600 dark:text-teal-400 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}
                         >
-                          <Eye className="w-3.5 h-3.5 text-teal-500" />
-                          <span>View Document</span>
+                          Active ({documents.length - archivedCount})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDocArchiveFilter('archived')}
+                          className={`px-2.5 py-1 rounded-lg transition-colors ${docArchiveFilter === 'archived' ? 'bg-white dark:bg-navy-900 text-teal-600 dark:text-teal-400 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}
+                        >
+                          Archived ({archivedCount})
                         </button>
                       </div>
-                    ))}
+                      <button
+                        onClick={() => setDocumentModalOpen(true)}
+                        className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Upload Document</span>
+                      </button>
+                    </div>
                   </div>
-                )}
-              </div>
-            )}
+
+                  {visibleDocs.length === 0 ? (
+                    <div className="p-12 text-center text-slate-500 dark:text-slate-400 text-xs">
+                      {docArchiveFilter === 'archived'
+                        ? 'No archived documents yet.'
+                        : 'No active documents uploaded yet. Upload your lease agreement, receipts, or utility bills securely.'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-navy-800">
+                      {visibleDocs.map((doc) => {
+                        const isProtected = isHistoricalDocumentType(doc.document_type);
+                        const canDelete = !isProtected && (!doc.uploaded_by || doc.uploaded_by === user?.id);
+
+                        return (
+                          <div key={doc.id} className="p-4 sm:p-5 flex items-center justify-between flex-wrap gap-4 hover:bg-slate-50/50 dark:hover:bg-navy-850/40 transition-colors">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                                <FileText className="w-5 h-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white truncate">
+                                    {doc.name}
+                                  </h4>
+                                  {doc.is_verified && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded">
+                                      <Check className="w-2.5 h-2.5" />
+                                      <span>Verified</span>
+                                    </span>
+                                  )}
+                                  {isProtected && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-navy-800 text-slate-600 dark:text-slate-300">
+                                      Historical Record
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                  {mapDocTypeToCategory(doc.document_type)} • {doc.file_size || '—'} • Uploaded {formatDateIN(doc.upload_date)}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <button
+                                onClick={() => onViewDocument({
+                                  id: doc.id,
+                                  name: doc.name,
+                                  category: mapDocTypeToCategory(doc.document_type),
+                                  fileSize: doc.file_size || '—',
+                                  uploadDate: formatDateIN(doc.upload_date),
+                                  parties: [displayName, landlord?.full_name || 'Landlord'],
+                                  isVerified: doc.is_verified,
+                                  storagePath: doc.storage_path,
+                                  mimeType: doc.mime_type,
+                                  originalFilename: doc.original_filename,
+                                  isArchived: doc.is_archived,
+                                  notes: doc.notes,
+                                })}
+                                className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-navy-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-navy-800 flex items-center gap-1.5 transition-colors"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-teal-500" />
+                                <span>View / Download</span>
+                              </button>
+                              {(!doc.uploaded_by || doc.uploaded_by === user?.id) && (
+                                <button
+                                  onClick={() => void handleToggleArchiveDoc(doc.id, Boolean(doc.is_archived))}
+                                  className="p-1.5 rounded-lg border border-slate-200 dark:border-navy-700 text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 transition-colors"
+                                  title={doc.is_archived ? 'Restore document' : 'Archive document (preserves record)'}
+                                >
+                                  {doc.is_archived ? <RotateCcw className="w-3.5 h-3.5" /> : <Archive className="w-3.5 h-3.5" />}
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  onClick={() => void handleDeleteDoc(doc)}
+                                  className="p-1.5 rounded-lg border border-slate-200 dark:border-navy-700 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+                                  title="Delete non-historical document"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* TAB 5: DEPOSIT PROTECTION VAULT */}
             {activeTab === 'deposit' && (
